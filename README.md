@@ -1,0 +1,66 @@
+<div align="center">
+
+<img src="assets/branding/banner.png" width="100%" alt="Cue. Episode segment review for Jellyfin">
+
+[![Preview](https://img.shields.io/badge/preview-0.12.0.0-694acc)](CHANGELOG.md)
+[![Tested](https://img.shields.io/badge/Jellyfin-12.4.0-138378)](docs/testing.md)
+[![Mode](https://img.shields.io/badge/mode-observation-383956)](#review-workflow)
+
+[Installation](#installation) · [Review](#review-workflow) · [Research](#research) · [Testing](docs/testing.md)
+
+</div>
+
+Cue finds possible intros, recaps and credits. Viewers can report a bad detection or supply missing timestamps. Administrators decide what belongs on a private reviewed timeline. **This preview never creates a skip button or a Media Segment.**
+
+## Features
+
+- Scheduled inventory, serial queue, cache and revision history.
+- Strict and density-based audio matching with separate visual components.
+- Optional title and credit OCR. Embedded recap phrases with nearby repeated shots.
+- English and French review controls. Private feedback export with per-report opt-in.
+
+<img src="assets/admin.png" width="670" alt="Cue running on an isolated Jellyfin with synthetic clips and test feedback">
+
+*Local development instance. Test reports are fictional.*
+
+## How it works
+
+The server plugin sends trusted library entries to a Python process over standard input. Each job is attached to one media source. FFmpeg reads episodes locally. Cue stores descriptors privately and returns candidates with evidence. A recurring scene can still be a false detection.
+
+## Installation
+
+Use a **separate test server**. Follow [the installation guide](docs/install.md) for the plugin and worker. No public catalog or hosted release is available. The old player integration must be absent.
+
+## Configuration
+
+Select libraries in Cue Preview, set local hours, language code and reference count, then save. OCR requires separate dependencies. The background service inventories at startup and every 30 minutes. Use Refresh to see updates.
+
+## Review workflow
+
+Open the episode in Jellyfin to check the exact cut. Edit the role and times, accept privately, reject or undo. Share the viewer feedback page from the dashboard. Viewers use Jellyfin Quick Connect, choose an episode, rate a prediction or enter a missing interval. Observations never change playback. Multiple reports are evidence for review, never automatic votes for publication.
+
+## Compatibility
+
+Tested on Jellyfin Server 12.4.0 for Windows x64. No client modifications. See [test boundaries](docs/testing.md). Independent project, unaffiliated with Jellyfin.
+
+## Privacy
+
+The private database stores library paths, times, revisions and a pseudonymous viewer identifier. A study export excludes user IDs, titles and paths. It includes only opted-in reports. Treat even these exports as sensitive. See [data use](docs/install.md#data-use).
+
+## Troubleshooting
+
+If the worker is unavailable, check service environment variables, permissions and Python dependencies. An ignored source may be outside the allowed media roots or still changing. Review archived decisions after a cut changes. See the [operator guide](docs/install.md).
+
+## Roadmap
+
+Test multiple cuts and languages on isolated Linux installations. Improve narrative classification. Investigate provider ownership and withdrawal before considering playback integration.
+
+## Contributing
+
+See [contribution guidelines](CONTRIBUTING.md). License pending. No distribution grant is implied.
+
+## Research
+
+[Episode segmentation under partial supervision](docs/paper-v012.pdf) · [LaTeX](docs/paper-v012.tex)
+
+Development results illustrate both missed openings and false detections. No safety certification. Private datasets and feedback stay outside this repository.

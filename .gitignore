@@ -1,0 +1,13 @@
+bin/
+obj/
+__pycache__/
+*.sqlite*
+*.pyc
+dist/
+*.log
+*.aux
+*.out
+research/
+.env
+*.zip
+*.npz

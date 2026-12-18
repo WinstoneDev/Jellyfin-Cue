@@ -1,0 +1,92 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1.12in]{geometry}
+\usepackage{amsmath,amssymb,booktabs,xcolor}
+\usepackage[colorlinks=true,linkcolor=blue,urlcolor=blue]{hyperref}
+\definecolor{ink}{HTML}{304988}
+\definecolor{rust}{HTML}{AF4835}
+\newcommand{\pair}[3]{#1 & \textcolor{ink}{\rule{#2mm}{7pt}}\,#2 & \textcolor{rust}{\rule{#3mm}{7pt}}\,#3\\}
+\newtheorem{prop}{Proposition}
+\title{Episode segmentation under partial supervision\\[5pt]\large Recurrence, connected components, and viewer corrections}
+\author{Cue Research Note 0.12}
+\date{Development study}
+\begin{document}
+\begin{center}{\LARGE\bfseries Episode segmentation under partial supervision}\par\medskip Recurrence, connected components, and viewer corrections\par\bigskip Cue Research Note 0.12\end{center}
+\begin{abstract}
+Recurring audiovisual material can localize an opening while conveying little about its narrative role. We revisit nine episodes from three groups and one singleton for credits. Two historical rules locate five openings each, but the more tolerant rule adds fifteen unmatched intervals. We test a stricter construction that retains disjoint components. Under the dense rule it emits twelve opening hypotheses and matches three, all from one group. This is a development diagnostic with known labels. We describe a private correction workflow and show why voluntary feedback alone cannot establish the safety of a skip.
+\end{abstract}
+\tableofcontents
+\section{What is the target?}
+For an episode with presentation timeline $[0,T)$, let $V$ denote times at which the series wordmark is visible, $K_{ij}$ a recurring core shared with another cut, $O$ the editorial opening and $C$ the credits. Let $S$ contain protected narrative and $G$ denote intervals explicitly judged dispensable. These sets need not be single intervals. In particular $C\cap S$ may be nonempty. A title in a recap is evidence for $V$ without establishing membership in $O$.
+\newpage
+\section{Historical reconstruction}
+We retain the previous annotations, made by one AI visual reader. No independent human adjudication exists. The original paired group P and a singleton belong to the initial plan. Groups Q and R are substitutions studied separately. Each paired group contributes three queries, using the other two episodes as references. All ten sources together cover 27,487 sampled seconds. All groups are now development material. No new franchise was held out.
+
+For a nonempty reference interval $B$, define $J(A,B)=|A\cap B|/|A\cup B|$. Count at most one hit per query, the best overlap if at least $1/2$. Every remaining proposal is unmatched for this target. Absence of proposals is abstention. For historical localization we count proposals regardless of assigned role. Requiring the opening role instead yields two matches in each arm, out of four emitted opening labels for strict and two for density.
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule
+Localization & P & Q & R & Empty queries\\\midrule
+Strict & 3/3 & 0/3 & 2/3 & 3\\
+Density & 3/3 & 0/3 & 2/3 & 3\\\bottomrule
+\end{tabular}
+\end{center}
+The within-group contrast is zero everywhere. Equal observed recall does not establish equivalence. Removing Q's disputed prologue leaves zero hits among its two remaining queries.
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+Detector & Matched & Unmatched\\\midrule
+\pair{Strict}{5}{13}
+\pair{Density}{5}{28}
+\pair{Credits}{5}{44}
+\bottomrule
+\end{tabular}\\[4pt]
+\small Figure 1. One millimetre per proposal. Credits include the singleton.
+\end{center}
+Mean absolute onset and end errors conditional on matching are 3.40 and 0.56 seconds for strict, 3.42 and 0.72 for density. Unique intersection with partial $S$ rises from 3 to 34.5 seconds, versus 6 to 34.5 when summed over candidates. Credits match five episodes out of ten with 49 proposals. In one episode 36 seconds of credits coincide with annotated narrative. These are exposures, not executed skips.
+\newpage
+\section{A component experiment}
+The historical score uses normalized, mean-centred log energy in 40 bands over 100\,ms Hann windows. Fix the archived English-preferred anchors from the full scan. For lag $d$ in bins define $b_t=\mathbf{1}\{\langle x_t,y_{t+d}\rangle\ge .82\}$. Strict keeps $b_t=1$. Density requires at least nine positives in eleven centred bins with zero padding. Among runs overlapping the 200-bin anchor choose the one with greatest intersection, earliest on ties, and require 100 bins. This defines the conditional core $K$.
+
+Inside full seconds of $K$, round the lag to seconds (ties to even). Keep connected runs of one-second visual cosine at least .70 between centred, normalized spatial grids. Ignore runs shorter than three seconds. Hypothesize an opening only for runs of at least ten seconds covering less than 90 percent of the episode. Collapse exact duplicate intervals per query. No OCR, extension, new anchor retrieval or tuning is included. These thresholds are design choices. The rule was recorded locally before this diagnostic, after access to historical outcomes.
+\begin{center}
+\begin{tabular}{lrrrrr}
+\toprule
+Opening hypotheses & Hits & Extra & Empty & P & R\\\midrule
+Strict components &2&4&6&2/3&0/3\\
+Dense components &3&9&4&3/3&0/3\\\bottomrule
+\end{tabular}
+\end{center}
+Group Q has no hits or proposals. In R the dense rule isolates only eleven seconds in each of two long openings. Against lengths 77 and 78 seconds even containment gives at most $11/77$ and $11/78$. This failure survives a correct role guess. The new counts combine a role filter and localization, so differences from Figure 1 are not causal estimates of splitting alone.
+\begin{center}
+\begin{tabular}{ll}
+R, query 2 &\textcolor{ink}{\rule{77mm}{7pt}}\\
+Proposal &\hspace*{66mm}\textcolor{rust}{\rule{11mm}{7pt}}\\
+R, query 3 &\textcolor{ink}{\rule{78mm}{7pt}}\\
+Proposal &\hspace*{66mm}\textcolor{rust}{\rule{11mm}{7pt}}
+\end{tabular}\\[4pt]
+\small Figure 2. Intervals relative to annotated onset, one millimetre per second.
+\end{center}
+The five-second Q example has mean visual similarity .99994 but only 27 of 50 audio bins pass. This comparison conditions on known boundaries. A short visual repeat is a review lead only.
+\newpage
+\section{Counterexamples and feedback}
+\begin{prop}
+For every occupancy threshold $0<r<1$, an envelope passing that threshold can contain an arbitrarily long protected gap.
+\end{prop}
+\noindent\textit{Proof.}
+Take two supported intervals of length $L$ separated by a protected gap of length $g>0$. Occupancy $2L/(2L+g)$ exceeds $r$ when $L>rg/(2(1-r))$. Scaling both lengths preserves occupancy. For $L=30,g=10$, overlap with the first block alone is $30/70$, also passing the prior .20 core threshold. \hfill$\square$
+
+Conversely, splitting on every missing second can destroy a coherent montage. Two identical synthetic clips also exposed a role failure: the first prototype labelled an entire duplicate as an opening. We added the 90 percent veto after that observation. Passing this fixture is a regression check only.
+
+\subsection{What can voluntary corrections estimate?}
+Let $Y$ indicate a wrong proposal and $R$ an observed response. Assume for this argument perfect reporting, one vote per proposal and known response fraction $p>0$. Write $e=P(Y=1\mid R=1)$. By total probability,
+\[
+ pe\le P(Y=1)=pe+(1-p)P(Y=1\mid R=0)\le pe+1-p .
+\]
+Both extremes are attainable. At $p=.1,e=.2$ the error rate can lie anywhere from .02 to .92. The actual opt-in export lacks an exposure denominator and allows multiple viewers. It cannot even identify $p$. Missing-event reports additionally need a separate sampling frame.
+
+\subsection{Review design and next test}
+The local prototype keeps machine output immutable within each analysis, records explicit corrections and permits undo. A viewer may flag a false alert or submit a missing interval. Private research export requires a separate affirmative choice. Reviewed intervals remain private. No playback action is emitted.
+
+A future test should sample episodes independently of reports, blind two readers to proposals, adjudicate disjoint protected and dispensable intervals, and lock the model before scoring new franchises. Report abstention, unmatched events per hour, signed errors and unique protected overlap by franchise. No safety claim follows from the present data. The local worker uses a different image pipeline, bounded references and optional OCR. The conditional replay above does not validate that product end to end.
+\end{document}
+

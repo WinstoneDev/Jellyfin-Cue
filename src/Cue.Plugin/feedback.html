@@ -1,0 +1,58 @@
+<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Cue · Feedback</title>
+<style>body{background:#101120;color:#fafaff;max-width:680px;margin:6vh auto;padding:20px;font:17px/1.6 system-ui}h1{color:#69efdb}select,input,button{padding:12px;border:1px solid #525375;background:#242541;color:white;border-radius:10px;font:inherit;width:100%;margin-bottom:14px;box-sizing:border-box}button{background:#6550df;cursor:pointer}strong{font-size:26px}#msg{color:#78f3dc}</style>
+<h1>▶│ Cue</h1><p id="msg"></p><button id="login">Jellyfin Quick Connect</button><main hidden>
+<input id="search"><select id="ep"></select><select id="candidate"></select><select id="rating"></select>
+<select id="role"><option>Intro</option><option>Recap</option><option>Outro</option><option>Unknown</option></select>
+<label id="l1" for="a"></label><input id="a" placeholder="00:01:02.500">
+<label id="l2" for="b"></label><input id="b" placeholder="00:01:20.000">
+<label><input style="width:auto" type="checkbox" id="research"> <span id="consent"></span></label><button id="send"></button><button id="exit"></button></main>
+<script>
+const $=s=>document.querySelector(s),fr=navigator.language.startsWith('fr'),tr=(x,y)=>fr?x:y;
+let token='',rows=[],device=crypto.getRandomValues(new Uint32Array(4)).join('-');
+const base=new URL('../../',location.href);
+async function api(url,body){
+ const headers={'Content-Type':'application/json','Authorization':'MediaBrowser Client="Cue Feedback", Device="Browser", DeviceId="'+device+'", Version="0.12.0"'+(token?', Token="'+token+'"':'')};
+ const r=await fetch(new URL(url,base),{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,cache:'no-store'});
+ if(!r.ok)throw Error();return r.status===204?{}:r.json()
+}
+const say=t=>$('#msg').textContent=t, err=()=>say(tr('Action impossible. Vérifie Quick Connect et actualise.','Check Quick Connect and refresh.'));
+const list=(s,a)=>$(s).replaceChildren(...a.map(([v,t])=>new Option(t,v)));
+const clock=t=>new Date(Math.round(t*1000)).toISOString().slice(11,23);
+function parse(s){if(!/^\d\d:[0-5]\d:[0-5]\d(\.\d{1,3})?$/.test(s))throw Error();return s.split(':').reduce((n,t)=>60*n+Number(t),0)}
+const current=()=>rows[+$('#ep').value];
+function edit(){
+ const c=current()?.candidates[+$('#candidate').value];
+ list('#rating',c?[['correct',tr('Correct','Correct')],['wrong',tr('Faux positif','False detection')],['adjust',tr('Corriger','Correct boundaries')]]:[['missing',tr('Repère manquant','Missing segment')]]);
+ $('#role').value=c?.role||'Intro';$('#a').value=c?clock(c.start):'';$('#b').value=c?clock(c.end):'';
+}
+function select(){
+ list('#candidate',[...(current()?.candidates||[]).map((c,i)=>[i,c.role+' · '+clock(c.start)+' – '+clock(c.end)]),[-1,tr('+ Ajouter un repère','+ Add segment')] ]); edit()
+}
+function render(){
+ list('#ep',rows.map((r,i)=>[i,r.series+' · S'+r.season+' E'+r.number+' · '+r.title+' · '+clock(r.duration)+' / '+r.id.slice(0,6)]).filter(x=>x[1].toLowerCase().includes($('#search').value.toLowerCase())));
+ $('#send').disabled=!$('#ep').options.length;select()
+}
+$('#ep').onchange=select;$('#candidate').onchange=edit;$('#search').oninput=render;
+$('#consent').textContent=tr('Inclure cet avis dans les �tudes priv�es de Cue (horaires et type, sans mon compte).','Include this feedback in private Cue research (times and type without my account).');$('#search').placeholder=tr('Rechercher une série','Find a show');
+$('#l1').textContent=tr('Début','Start');$('#l2').textContent=tr('Fin','End');$('#send').textContent=tr('Envoyer au responsable du serveur','Send to server admin');$('#exit').textContent=tr('Déconnexion','Sign out');
+for(let id of ['a','b','role'])$('#'+id).oninput=()=>{if(+$('#candidate').value>=0)$('#rating').value='adjust'};
+$('#login').onclick=async()=>{
+ $('#login').disabled=true;
+ try{
+ const x=await api('QuickConnect/Initiate',{});
+ say(tr('Dans Jellyfin → Profil → Quick Connect, saisis ','In Jellyfin → Profile → Quick Connect enter ')+x.Code);
+ for(let i=0;i<60;i++){
+ await new Promise(resolve=>setTimeout(resolve,3000));
+ if((await api('QuickConnect/Connect?secret='+encodeURIComponent(x.Secret))).Authenticated){
+ token=(await api('Users/AuthenticateWithQuickConnect',{Secret:x.Secret})).AccessToken;
+ rows=await api('CuePreview/feedback');$('#login').hidden=true;$('main').hidden=false;render();
+ say(tr('Avis privé. Aucun saut. Une proposition manquante par type et par épisode remplace la précédente.','Private feedback. No skip. One missing suggestion per type and episode replaces the previous one.'));return
+ }}throw Error()
+ }catch{err();$('#login').disabled=false}
+};
+$('#send').onclick=async()=>{try{
+ const r=current(),x=await api('CuePreview/feedback',{research:$("#research").checked,item:r.item,id:r.id,index:+$('#candidate').value,revision:r.revision,role:$('#role').value,rating:$('#rating').value,start:parse($('#a').value),end:parse($('#b').value)});
+ say(x.saved?tr('Merci, avis enregistré.','Feedback saved.'):tr('Vérifie les bornes ou recharge la page.','Check times or reload.'))
+}catch{err()}};
+$('#exit').onclick=async()=>{try{await api('Sessions/Logout',{})}finally{token='';location.reload()}};
+</script></html>
