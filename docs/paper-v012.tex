@@ -1,20 +1,916 @@
-\documentclass[11pt]{article}
-\usepackage[margin=1.12in]{geometry}
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=26mm,headheight=15pt]{geometry}
 \usepackage{amsmath,amssymb,booktabs,xcolor}
-\usepackage[colorlinks=true,linkcolor=blue,urlcolor=blue]{hyperref}
-\definecolor{ink}{HTML}{304988}
+\usepackage[colorlinks=true,urlcolor=blue,citecolor=blue,linkcolor=blue]{hyperref}
+\definecolor{ink}{HTML}{143449}
+\definecolor{accent}{HTML}{007571}
 \definecolor{rust}{HTML}{AF4835}
+\setlength\parindent{0pt}\setlength\parskip{5pt}
+\newcommand{\ind}{\mathbf{1}}
 \newcommand{\pair}[3]{#1 & \textcolor{ink}{\rule{#2mm}{7pt}}\,#2 & \textcolor{rust}{\rule{#3mm}{7pt}}\,#3\\}
 \newtheorem{prop}{Proposition}
-\title{Episode segmentation under partial supervision\\[5pt]\large Recurrence, connected components, and viewer corrections}
-\author{Cue Research Note 0.12}
-\date{Development study}
 \begin{document}
-\begin{center}{\LARGE\bfseries Episode segmentation under partial supervision}\par\medskip Recurrence, connected components, and viewer corrections\par\bigskip Cue Research Note 0.12\end{center}
+\begin{center}
+{\LARGE\bfseries When is it safe to skip?\par}
+\medskip
+{\large Episode segmentation under partial supervision\par}
+\bigskip Cue Research \quad $\cdot$ \quad Versions 0.1--0.12\\
+Technical manuscript \quad $\cdot$ \quad Not peer reviewed
+\end{center}
 \begin{abstract}
-Recurring audiovisual material can localize an opening while conveying little about its narrative role. We revisit nine episodes from three groups and one singleton for credits. Two historical rules locate five openings each, but the more tolerant rule adds fifteen unmatched intervals. We test a stricter construction that retains disjoint components. Under the dense rule it emits twelve opening hypotheses and matches three, all from one group. This is a development diagnostic with known labels. We describe a private correction workflow and show why voluntary feedback alone cannot establish the safety of a skip.
+A title can remain visible during a narrative scene. We study which aspects of episode structure are identifiable from audiovisual repetition, text and context. Starting from a misplaced jump, we examine local geometry, temporal controls, full-episode audio alignment and recovery of nonrecurring boundaries. On nine later paired queries, strict and tolerant rules each locate five openings. Tolerance increases unmatched proposals from thirteen to twenty-eight. Splitting at visual discontinuities loses two long openings. We derive limits on franchise-level risk transfer and voluntary feedback, and describe a review-only implementation. No experiment establishes safe automated skipping.
 \end{abstract}
-\tableofcontents
+\textbf{Reading guide.} Sections 1--13 consolidate the original question and the revised mathematical design (0.1--0.2). Sections 14--20 follow the overlay experiments (0.3--0.5). Sections 21--29 record the move to multiple franchises, audio and local boundary recovery (0.6--0.8). Sections 30--35 examine full episodes, fragmentation, credits and transfer (0.9--0.11). The remaining sections revisit the evidence and develop the observation-only preview (0.12).
+
+\textbf{Scope.} The early pipeline is a proposal. Later experiments implement specific subsets and sometimes replace earlier rules. Thresholds belong to the study in which they appear. Numerical examples and counterexamples are distinct from measured outcomes. The historical label sets are not independent validation data for later changes.
+
+\textbf{Public edition.} Series identifiers are pseudonyms. References to scripts, raw observations and replication records in the historical chapters describe a private audit collection. The public repository supplies the preview and synthetic checks. It does not redistribute recordings, viewer data or the private collection.
+\clearpage
+\begingroup\setlength{\parskip}{0pt}\small\tableofcontents\endgroup
+\clearpage
+\section{A counterexample and a testable claim}
+In the local 47:03 cut of \emph{Series A} S1E2, Cue offered a jump at 123 seconds and landed at 139 seconds. A user screenshot places the title at 335 seconds. The observed landing precedes that frame by 196 seconds. Neither boundary of the actual title can be inferred from this single image.
+
+\begin{center}
+\setlength{\unitlength}{0.36mm}
+\begin{picture}(400,55)
+\color{ink}\put(0,20){\line(1,0){400}}
+\color{red!70!black}\put(123,17){\rule{5.76mm}{2.16mm}}
+\put(123,24){\line(0,1){9}}\put(123,38){\makebox(0,0){\small Legacy jump}}
+\color{accent}\put(335,14){\rule{0.65mm}{5mm}}
+\put(335,38){\makebox(0,0){\small Title visible}}
+\color{ink}\put(4,4){\makebox(0,0){\small 0}}
+\put(131,4){\makebox(0,0){\small 123--139 s}}
+\put(335,4){\makebox(0,0){\small 335 s}}
+\end{picture}
+
+{\small Figure 1. Observations on the first 400 seconds of the local cut.}
+\end{center}
+The audio scan listed 44 episode entries with zero new detections. This measures output count alone. There is no annotated denominator for recall. Legacy jumps must be excluded from training labels.
+
+\textbf{Hypothesis.} At matched action coverage, combining modalities reduces the fraction of jumps that remove more than one second of annotated story relative to an audio-only baseline. Evaluate each action separately. Report failures to improve and any inability to match coverage.
+
+Hao et al.~\cite{hao} study supervised sequence labeling for intros and recaps. Intro Skipper~\cite{is} implements separate chapter, subtitle, acoustic and black-frame analyzers. We ask an additional question about the cost of the resulting player action.
+
+\newpage
+\section{What can be identified?}
+\textbf{Unit of analysis.} A cut lasts $T$ seconds. All intervals are half-open in presentation time and $\mu$ measures seconds. For class $k$ (recap, opening, credits), annotate visible or audible evidence $V_k$, editorially acceptable jumps $G_k$ (a list of connected intervals), and protected material $S$. A credit action discards $[a,T)$, even if the credit card lasts five seconds. Never merge across a protected gap.
+
+\textbf{Annotation contract.} Two independent viewers watch the entire cut, blinded to scores. They mark dialogue advancing the story, new action, reveals, stingers and uncertain material as protected. Take the union of protected sets and intersect same-class acceptable sets, subtract the union, then split into connected components. Thus for every retained $G$,
+\begin{equation}
+ G\cap S=\varnothing,\qquad V_k\cap S\ \text{may be nonempty}.
+\end{equation}
+Keep only components of at least two seconds and require a suffix for credits. Preserve disagreements, including missing events. Publish both individual-viewer analyses and the conservative consensus. Report the fraction with disputed presence, median endpoint differences on mutually identified events and seconds removed by consensus. These measure annotation variability independently of fitting error.
+
+\textbf{Lemma 1 (observational ambiguity).} Suppose two cuts have identical extracted features $x$ but opposite acceptability labels for the same action. If their conditional masses given $x$ are $\pi$ and $1-\pi$, any binary predictor based on $x$ has conditional error at least $\min(\pi,1-\pi)$.
+
+\textit{Proof.} With acceptance probability $q$, error is $\pi(1-q)+(1-\pi)q$. This affine function attains its minimum at an endpoint. \hfill$\square$
+
+\textbf{Example.} A six-second title is superimposed on a silent room. A photograph on the desk may reveal a character's identity only in light of earlier dialogue. Even exact title boundaries leave the editorial label unresolved when the representation discards that context. Abstention is a third action with an explicit opportunity cost.
+
+\textbf{Hypotheses to test.} H1 predicts lower story loss under fusion at 50\% event coverage. H2 predicts that internal cues added to OCR increase recap coverage at the same frozen score threshold among cuts with embedded text. H3 predicts that requiring a complete tail scan reduces lost stingers per finale. H4 predicts that interior trimming reduces lost story seconds per episode. Report coverage changes for H3 and H4, including complete abstention. H1 is primary for openings. Other contrasts are exploratory.
+
+\newpage
+\section{A fixed measurement pipeline}
+\textbf{Reference configuration.} Decode the first default audio track (otherwise lowest index), average channels, resample to 8 kHz, and scale full scale to one. Use the same stream throughout a cut. A 512-sample symmetric Hann window with hop 128 gives a 16 ms lattice. With $\epsilon=10^{-10}$ define
+\begin{align}
+ B_b&=\{k\in\mathbb Z: 4+7b\le k<4+7(b+1)\},\quad b=0,\ldots,32,\\
+ E_{tb}&=\log\left(\epsilon+\sum_{k\in B_b}
+ \left|\sum_{n=0}^{511} w_n x_{128t+n}e^{-2\pi i kn/512}\right|^2\right),\\
+ a_{tb}&=\ind[\Delta_t(E_{tb}-E_{t,b+1})>0],\qquad b=0,\ldots,31 .
+\end{align}
+$\Delta_t$ is a backward difference. Drop bits as a group when either window has RMS below $10^{-3}$. For a 0.5 s anchor grid compare 31 consecutive words centered on the nearest frame, rounding ties downward. Let $D$ index jointly valid words, requiring $|D|\ge16$.
+
+\textbf{Image channel.} Sample the nearest clean video frame at 4 Hz, before subtitle overlays. Bilinearly resize the full frame to $256\times144$ and use normalized luma $Y$. Compute centered pixel differences with replicated edges. In each of $8\times8$ equal cells accumulate gradient magnitude in eight equal hard bins on $[0,\pi)$. Divide each histogram by its sum plus $\epsilon$, concatenate and normalize to unit Euclidean norm. Discard frames with mean magnitude below 0.01. Use every second frame for retrieval.
+\begin{equation}
+ s_a=1-\frac{\sum_{d\in D}\operatorname{popcount}(a_{t+d}\oplus a'_{u+d})}{32|D|},
+ \qquad s_v=v_t^\top v'_u .
+\end{equation}
+Here $t,u$ in the audio subscripts denote mapped word indices. Align both channels by presentation time. For availability flags $m_a,m_v$ use
+\begin{equation}
+ s(t,u)=\frac{m_as_a+m_vs_v}{m_a+m_v}.
+\end{equation}
+Omit absent terms and reject a zero denominator. Keep separate modality paths to handle dubbing. This arithmetic mean is a retrieval score, with no probabilistic interpretation.
+
+\textbf{Lemma 2 (gain stability).} If all relevant band powers before and after constant gain exceed $P>0$, any bit with original absolute difference-of-differences above $4\log(1+\epsilon/P)$ is unchanged, assuming unchanged validity and no clipping.
+
+\textit{Proof.} Unsmooth log powers shift by a common constant. Each smoothing correction lies in $[0,\log(1+\epsilon/P)]$, so its change is bounded by the interval width. Four terms enter the bit. \hfill$\square$
+
+\newpage
+\section{Searching a bounded set of alignments}
+\textbf{Search domain.} Use up to five preceding episodes in release order, breaking ties by episode ID. Query the first $\min(900,0.4T)$ seconds for openings, the first $\min(240,0.2T)$ for recaps and the last $\min(420,0.3T)$ for credits. Search corresponding zones for openings and credits, and complete earlier cuts for recap reuse. A late title can be missed by construction. Audit this separately on unrestricted cuts.
+
+For each query anchor and source retain the union of the five best matches per available channel and by fused score, breaking ties by earlier time. For each score $s_d$ with $d\in\{a,v,f\}$ and $s_f=s$, retain edges above $\tau_d=(0.68,0.90,0.79)_d$ respectively. All constants are proposed starting values. For anchor set $I$ define
+\begin{equation}
+ A_d(I)=\max_{\rho,\delta}\frac1{|I|}\sum_{t\in I}
+ \max_{u\in M_t}\frac{[s_d(t,u)-\tau_d]_+}{1-\tau_d}
+ \ind[|u-\rho t-\delta|\le0.5].
+\end{equation}
+Empty maxima contribute zero. Use slopes $0.95+0.001j$, $j=0,\ldots,100$, offsets in $0.25\mathbb Z$ seconds. Take the maximum across sources separately for each channel. Missing sources produce a missing feature.
+
+\textbf{Lemma 3 (grid loss).} For an interval centered at $t_0$ of span $L$, rounding the slope to the nearest grid value and then rounding the compensating intercept increases the maximum residual by at most
+\begin{equation}
+ 0.0005L/2+0.125\ \mathrm{s}.
+\end{equation}
+\textit{Proof.} Choose the new intercept before rounding to preserve the fitted value at $t_0$. The remaining slope error multiplies $t-t_0$. Apply the triangle inequality. \hfill$\square$
+
+At $L=120$ s the bound is 155 ms. Edges with residual at most 345 ms survive discretization if retrieved. This says nothing about deleted neighbors or a discontinuous edit.
+
+\textbf{Implementation.} Each edge votes for at most five offsets per slope. Within each bin keep the largest weight per query time. Sum over the interval and retain the largest bin. This exactly evaluates the displayed grid objective on retained edges, since all omitted bins have zero support. For $E$ edges the expected hash-table work per interval is $O(101\cdot5E)$, with $O(E)$ temporary storage processing one slope at a time. Repeated intervals incur repeated costs.
+
+\newpage
+\section{Generating candidates and measuring context}
+\textbf{Proposals.} In each query zone enumerate starts every second from the zone origin and lengths in seconds from the following sets. Discard intervals spilling outside the zone. For credits enumerate starts and use the entire remaining tail of at least two seconds.
+\begin{center}\small
+\begin{tabular}{@{}ll@{}}\toprule
+Class & Candidate lengths\\\midrule
+Opening & 3, 5, 8, 12, 20, 30, 45, 60, 75, 90, 120, 150\\
+Recap & 5, 10, 15, 20, 30, 45, 60, 90, 120, 150, 180, 240\\
+\bottomrule\end{tabular}
+\end{center}
+For each non-credit endpoint also consider snapping to the strongest histogram cut within two seconds if its distance exceeds 0.30. Add embedded and OCR phrase starts to recap starts. Form all start/end variants, remove duplicates and reject lengths below two seconds. Break all remaining ties chronologically. Preserve the unsnapped proposal for comparison.
+
+\textbf{Text.} Decode every indexed internal text subtitle stream with its timestamps. Exclude sidecars, downloaded subtitles and player overlays. Mark unsupported bitmap streams missing. Independently run Tesseract 5, English and French models, page segmentation mode 11 on clean 4 Hz frames resized to 960 pixels wide. Strip markup, case-fold, decompose Unicode, remove combining marks, map punctuation to spaces and collapse whitespace. Match whole initial words \emph{previously} or \emph{precedemment}, optionally followed by \emph{on} or \emph{dans}. Require two consecutive OCR hits of the same prefix. Retain the first time. Other languages and colloquial dialogue are explicit stress tests.
+
+\textbf{Transitions.} Let $P_t$ be a normalized 32-bin uniform luma histogram, $L_t$ the natural log of mean square audio plus $\epsilon$ over the next 250 ms. On the 4 Hz clock compute
+\begin{align}
+ b_t &= \operatorname{mean}_p\ind[Y_t(p)<0.06],\\
+ c_t &= \tfrac12\|P_t-P_{t-1}\|_1,\qquad
+ g_t = \operatorname{median}_{u\in[t-2,t)}L_u-L_t .
+\end{align}
+For reuse, split shots at $c_t>0.30$ and clip to the interval. Assign each shot to the source maximizing the fraction of its anchors with a visual edge above 0.90 on one fitted path. Require at least two supported anchors and a fraction of at least 0.6. Let $R$ be assigned duration divided by total duration. Let $D=-\sum p_j\log p_j$ over positive shares of assigned time by source. Set $D=0$ for no assignments with history. Repeated bumpers can inflate $R$.
+
+\newpage
+\section{From measurements to a ranked proposal}
+For $I=[l,r)$ let $d=r-l$. The following ordered dictionary fixes the design matrix. Compute OCR throughout candidate zones, retaining word boxes with confidence at least 60 on a 0--100 scale. Use every frame for box statistics. A missing decoder differs from a valid empty result.
+
+\begin{center}\small
+\begin{tabular}{@{}lp{.74\linewidth}@{}}\toprule
+Entries & Definition\\\midrule
+1--3 & $\log(1+d),l/T,r/T$\\
+4--6 & $A_a,A_v,A_f$ over $I$\\
+7--8 & $R(I),D(I)$\\
+9--10 & Internal and OCR prefix indicators within two seconds of $l$\\
+11--13 & Maxima of $b,c,g$ within one second of $l$\\
+14--16 & Same three maxima at $r$\\
+17--18 & $R([l-5,l))-R([l,l+5))$ and same contrast at $r$\\
+19--20 & Fraction of $I$ covered by any internal text cue and fraction of frames with at least three OCR words\\
+21--22 & Mean union area of OCR boxes divided by frame area and mean absolute pixel change between consecutive luma frames\\
+23--24 & Fraction of frames with $b>0.95$ and mean $c$ over $I$\\
+\bottomrule\end{tabular}
+\end{center}
+Entry 25 measures local opening support (Section 15), missing for other classes. Clip windows to available time. For recurrence require a source and at least one valid anchor on each side. Set nonavailable standardized values to zero. Use training-only means and population deviations, replacing zero deviations by one. Concatenate the 25 standardized entries and 25 availability flags into $x_I$.
+
+\textbf{Visibility fit.} For each class label a proposal positive when its temporal intersection over union with any same-class $V$ reaches 0.5. For credits use the tail from first credit onset for this target only. Fit
+\begin{equation}
+ f_k(I)=w_k^\top x_I+b_k,\qquad
+ \min_{w,b}\ \frac1F\sum_{j=1}^F\frac1{n_j}
+ \sum_{i\in j}\log(1+e^{-y_i f_i})+0.01\|w\|_2^2 .
+\end{equation}
+Here $y_i\in\{-1,1\}$, $n_j$ counts proposals in contributing franchise $j$ and $F$ counts such franchises. Use a stable log-sum-exp implementation. If either class is absent, disable the fit. Take the highest score per episode and class, earliest then shortest on ties. The single-winner restriction sacrifices secondary openings. A high visibility score alone never enables a jump.
+\newpage
+\section{Construct the action before estimating its risk}
+\textbf{Design split.} Assign whole franchises to disjoint roles before fitting. The initial 60-franchise pilot allocates 20 to visibility, 10 to action fitting, 10 to calibration and 20 to locked evaluation. Use at least six consecutive episodes per franchise. Keep the motivating series outside locked evaluation and independent audit. This small pilot explores feasibility. A subsequent audit needs fresh franchises.
+
+\textbf{Trimming.} On visibility-training cuts pair each positive proposal to the same-class acceptable component of greatest positive overlap, omitting unmatched proposals. For $G=[a,b)$ record inward corrections $e_L=(a-l)_+$ and $e_R=(r-b)_+$. For each class and side take the empirical 90th percentile (rank $\lceil0.9n\rceil$) over matched proposals. Freeze these constants $h_L,h_R$. Disable a class without pairs. Form
+\begin{equation}
+ J=[l+h_L,r-h_R)\quad\text{or}\quad J=[l+h_L,T)\ \text{for credits}.
+\end{equation}
+Drop interiors shorter than two seconds. A tail cannot trim its end. These training quantiles are heuristics. They do not measure annotator agreement or guarantee conditional coverage after ranking.
+
+\textbf{Theorem 1 (boundary budget).} For a fixed selected population with a corresponding $G$, assume
+$\Pr(e_L>h_L)\le\alpha_L$ and $\Pr(e_R>h_R)\le\alpha_R$.
+For nonempty interiors in that population,
+\begin{equation}
+ \mu(J\cap S)\le(e_L-h_L)_++(e_R-h_R)_+,\qquad
+ \Pr(J\not\subseteq G)\le\alpha_L+\alpha_R .
+\end{equation}
+For credits assume $b=T$, $h_R=0$. The probability assumptions must hold on the population after empty interiors are removed.
+
+\textit{Proof.} By disjointness all protected time in $J$ lies outside $G$. Its portions left and right of $G$ are bounded by the two residuals. Escape requires at least one positive residual. Apply the union bound. \hfill$\square$
+
+\textbf{Example.} With $I=[9,44)$, $G=[12,42)$ and trims $(2,3)$, $J=[11,41)$ can lose at most one second. Its IoU is $29/31$. If an unmarked stinger lies in $G$, the premise fails.
+
+\textbf{Selection counterexample.} Suppose 99 candidates have exact endpoints and one has a ten-second error. The marginal error rate is 1\%. If the erroneous candidate always scores highest, the selected error rate is 100\%. This is why the next stage learns from actual winners.
+
+\newpage
+\section{Selection, calibration and abstention}
+\textbf{Execution order.} After trimming, reject incomplete tail decodes. Veto a credit jump when any internal text starts more than five seconds after its start, or when an OCR-rich run (at least three words per frame for two seconds) is followed by five seconds with no boxes and mean pixel change above 0.03. These proxies can miss silent scenes. Apply the non-overlap rule in Section 17. No fallback after abstention. Run exactly this selection on all subsequent splits.
+
+Let $\mathcal G_k$ denote the consensus components and $H=\mu(J\cap S)$. On surviving actions define
+\begin{equation}
+ Y=\ind[\max_{G\in\mathcal G_k}\operatorname{IoU}(J,G)\ge0.5]
+ \ind[H\le 1\,\mathrm{s}]\ind[k\ne\mathrm{credits}\ \text{or}\ H=0].
+\end{equation}
+An empty maximum equals zero. The one-second tolerance is a user preference. Repeat evaluation at zero and two seconds. Label disputed offers without an acceptable component as failures.
+
+\textbf{Action fit.} Use the loss on page 6 with labels $2Y-1$ on action-training winners, replacing $x_I$ by $(x_J,f_k(I),\mu(J)/\mu(I))$, standardizing continuous inputs anew on this split. Denote the resulting logit by $u$. On calibration winners only, fit a monotone Platt map per class~\cite{platt},
+\begin{equation}
+ \widehat p=\sigma(au+b),\qquad \sigma(z)=(1+e^{-z})^{-1},\qquad a\ge0 .
+\end{equation}
+Use the same franchise-balanced logistic loss with penalty $0.001(a^2+b^2)$. Disable on one-class data. Compare isotonic regression as an exploratory alternative only. Publish score counts, distinct franchises, successes and Brier scores in bins split at $0.5,0.8,0.9,0.95,0.99$. Never extrapolate reliability from an empty bin.
+
+\textbf{Proposition 1 (expected utility).} For benefit $B>0$ on success, loss $C>0$ on failure and zero for abstention, a risk-neutral viewer prefers an offer iff
+\begin{equation}
+ pB-(1-p)C>0\quad\Longleftrightarrow\quad p>C/(B+C).
+\end{equation}
+This follows by rearrangement with $p=\Pr(Y=1\mid\text{available information})$. With $C=19B$ and $p=0.96$ the gain is $0.20B$. At $0.94$ it is $-0.20B$. A fitted score of 0.96 cannot settle this choice if its error could exceed 0.01. Use $\widehat p>0.95$ only as a frozen policy to audit.
+
+\newpage
+\section{How much independent evidence is enough?}
+\textbf{Audit estimand.} Freeze the entire policy. Draw independent, identically distributed franchises from a declared population with the same six-episode sampling rule. For one class let $A$ mean at least one offer and $Z$ mean at least one failed offer among those episodes. Target
+\begin{equation}
+ q=\Pr(Z=1\mid A=1).
+\end{equation}
+This measures the risk of encountering a failure in an active franchise. It differs from pooled per-offer risk and from the probability for a particular score. Report activation $\Pr(A=1)$ alongside it. Generalization requires representative draws. A convenience library supports descriptive results only.
+
+\textbf{Theorem 2 (exact audit bound).} Conditional on $m>0$ active franchises, let $X$ count active franchises with failures. For $x<m$ define $U(x)$ as the unique root in $(0,1)$ of
+\begin{equation}
+ \sum_{i=0}^x {m\choose i} U^i(1-U)^{m-i}=\delta,\qquad U(m)=1 .
+\end{equation}
+Then $\Pr_q(q\le U(X)\mid m)\ge1-\delta$ for $0<\delta<1$.
+
+\textit{Proof.} Given the activation vector, independent franchise outcomes on active indices are Bernoulli with parameter $q$. Every vector of size $m$ therefore gives the same binomial law. Its lower tail at $x<m$ decreases continuously from one to zero as the parameter increases (differentiate to obtain $-m{m-1\choose x}q^x(1-q)^{m-1-x}$). Thus $U(X)<q$ implies that the binomial lower tail at $X$ is below $\delta$. Summing over this initial segment gives probability at most $\delta$. \hfill$\square$
+
+\textbf{Corollary.} With zero failures $U(0)=1-\delta^{1/m}$. To reach $U(0)\le r$ requires $m\ge\lceil\log\delta/\log(1-r)\rceil$.
+\begin{center}\small
+\begin{tabular}{@{}lrrr@{}}\toprule
+Audit design & Active groups & Failures & Upper limit on $q$\\\midrule
+One class, $\delta=0.05$ & 10 & 0 & 25.89\%\\
+One class, $\delta=0.05$ & 20 & 0 & 13.91\%\\
+One class, $\delta=0.05$ & 59 & 0 & 4.95\%\\
+Three classes, $\delta=0.05/3$ each & 80 each & 0 & 4.99\%\\
+\bottomrule\end{tabular}
+\end{center}
+For simultaneous claims use the union bound across classes. Predeclare sample size and a single analysis. Repeated looks invalidate this fixed-sample argument. No active franchises give no bound. Even a passing audit cannot establish pointwise calibration.
+
+\newpage
+\section{An executable comparison protocol}
+\textbf{Matching.} Within cut and class, connect an offered action to each eligible consensus component at IoU $\ge0.5$. Maximize cardinality, then summed IoU, then choose earlier references. Report 0.9 separately. One offer per class makes this a single maximum. For $N$ eligible components, $O$ offers, $M$ matches, $L$ offers losing more than one second and $D$ failed offers, report
+\begin{equation}
+ C=M/N,\quad P=M/O,\quad R=L/O,\quad R_{\rm fail}=D/O.
+\end{equation}
+Include absent-event episodes in offer counts. Zero denominators are undefined. Also report total protected seconds lost, lost stingers, unmatched offers per hour, and median and 95th percentile endpoint errors on matches. A short false alarm may have zero story loss and still fail.
+
+\textbf{Matched coverage.} Freeze all winners before thresholding. Sweep distinct scores downward, adding ties as blocks. Include the empty policy. For each attainable coverage retain the strictest threshold achieving it. At target $c=0.5$ use adjacent retained points $C_0<c<C_1$ and choose the more permissive policy with probability $\lambda=(c-C_0)/(C_1-C_0)$. For an exact point use its counts. Interpolate counts before division,
+\begin{equation}
+ R(c)=\frac{(1-\lambda)L_0+\lambda L_1}{(1-\lambda)O_0+\lambda O_1}.
+\end{equation}
+\textit{Justification.} Expected matches equal $cN$ by linearity. This ratio of expected counts describes a randomized policy in aggregate. It is generally different from expected realized risk. If either curve ends below $c$, declare H1 unevaluable. Never deploy a threshold selected on the test curve.
+
+\textbf{Worked comparison.} For $N=10$ the tuples $(M,O,L)=(4,5,0)$ and $(6,10,2)$ give $\lambda=1/2$. Risk is $1/7.5=13.33\%$, whereas interpolating percentages gives 10\%. Report the signed difference full minus audio.
+
+\textbf{Small samples.} Show all franchise counts and recompute the contrast deleting each franchise in turn. Report its range and how often the target becomes unreachable. This is a sensitivity diagnostic. For a separate paired comparison at frozen thresholds, count franchises where fusion loses fewer protected seconds, conditional on non-ties. Under independent draws and equal conditional win probability $1/2$, the win count follows $\mathrm{Binomial}(n_{\rm discordant},1/2)$. Report the exact two-sided doubled smaller tail capped at one. This tests direction, not magnitude or H1 at interpolated coverage. Make no bootstrap coverage claim.
+
+\newpage
+\section{Compute budget and falsification tests}
+\textbf{Where the work goes.} At duration 2,820 seconds, a 16 ms lattice has about 176,250 instants. Comparing all pairs takes roughly 31.1 billion scalar pair evaluations. For two equal cuts the proposed 2 Hz grid gives the following upper counts before neighbor pruning.
+\begin{center}\small
+\begin{tabular}{@{}lrrr@{}}\toprule
+Search & Query anchors & Source anchors & Pairs\\\midrule
+Opening & 1,800 & 1,800 & 3,240,000\\
+Recap & 480 & 5,640 & 2,707,200\\
+Credits & 840 & 840 & 705,600\\\midrule
+Total per source & & & 6,652,800\\
+\bottomrule\end{tabular}
+\end{center}
+These counts omit decoding, OCR, local audio comparisons, 512-dimensional image products, candidate enumeration and path votes. They cannot be read as a wall-clock speedup. Five sources multiply the count by five. Exact search remains quadratic when both domains grow. Stream score tiles into bounded top-five heaps and cache edge lists. Reuse shot assignments where clipping leaves a shot intact.
+
+\textbf{Engineering experiment.} Compare approximate retrieval with the exact restricted search on the same queries. Report top-five overlap, change in matched events, new unsafe offers and CPU seconds per video hour. Separately compare the restricted search with dense retrieval on a preselected stratified subset of short excerpts. A dense excerpt cannot reveal out-of-zone misses. Count such events against full-cut human labels. Record peak memory, index bytes, cold and warm runs, hardware, concurrent playback and decoder versions.
+
+\textbf{Controls.} For audio only use the same zone and duration grid, no visual snapping or phrase starts, and only entries 1--4, 13 and 16. Remove visual and text vetoes in this offline baseline. Refit all stages on the original partitions. Compare removal of each text channel, reuse, trimming and the tail veto separately. Recompute proposals when their source disappears. Never use legacy timestamps as labels.
+
+\textbf{Failure ledger.} Attribute each miss to the first failed stage in order of zone, proposal overlap, ranking, trimming, veto, conflict and threshold. Record multiple contributing causes separately. Stratify by animation, dubbed audio, missing tracks, changing title design, recaps from one source, late titles and post-credit scenes. Evaluate the first episode separately because no earlier reference exists.
+
+\textbf{Decision.} Withhold automatic offers during evaluation. Require $6U/(1+5U)\le0.05$ for pooled offer risk per class (Section 12), using $\delta=0.05/3$ for three classes. Report activation and coverage. The pilot cannot pass. A passing result says nothing about a new language, edit or server population without a transport assumption.
+
+\newpage
+\section{Can a franchise audit bound offer risk?}
+The audit treats each active franchise equally. Heavy users see actions rather than franchises. A translation requires controlling how often the policy fires. Consider one class, six episodes and at most one action per episode. Conditional on activation, let $N$ count offers, $K$ count failures and $q=\Pr(K>0)$. The population counterpart of pooled failure risk is $r=\mathbb E[K]/\mathbb E[N]$.
+
+\textbf{Theorem 3 (sharp conversion under bounded exposure).} If $1\le N\le M$ and $0\le K\le N$ are integer counts, then
+\begin{equation}
+ \frac{q}{M}\le r\le\frac{Mq}{1+(M-1)q}.
+\end{equation}
+Both endpoints are attainable for every $q\in[0,1]$ without independence of offers within a franchise.
+
+\textit{Proof.} Since $K\ge\ind[K>0]$ and $N\le M$, the lower bound follows. For the upper bound put $a=\mathbb E[N\ind[K>0]]$. Then $\mathbb E[K]\le a\le Mq$ and $\mathbb E[N]\ge a+1-q$. The ratio $a/(a+1-q)$ is nondecreasing in $a$. Substitute $Mq$. For equality below take $N=M$ everywhere and exactly one failure in each failing franchise. For equality above give each failing franchise $M$ failures and each successful one a single offer. \hfill$\square$
+
+\textbf{Counterexample.} Among 100 active franchises, five have six bad jumps each. The remaining 95 have one good jump each. The franchise failure frequency is 5\%, yet 30 of 125 offers fail (24\%). Conversely if every franchise receives six offers and each of the five has only one bad jump, the fraction falls to $5/600$.
+
+\textbf{Corollary (planning for pooled risk).} By monotonicity one may substitute the upper confidence limit from Theorem 2 for $q$. To bound $r$ by $\varepsilon$ in the worst case it suffices to establish
+\begin{equation}
+ q\le\frac{\varepsilon}{M-(M-1)\varepsilon}.
+\end{equation}
+With six episodes and $\varepsilon=0.05$, this requires $q\le1/115$. A single-class zero-failure audit at 95\% confidence then needs 344 active franchises. For three simultaneous claims require 469 active franchises per class at zero failures. The 59-franchise design bounds $q$ only.
+
+\textbf{Alternative estimand.} Sample one offer uniformly per active franchise using a fixed random seed independent of outcomes. The Bernoulli parameter becomes $\mathbb E[K/N]$. Its exact audit is simpler, but prolific franchises receive less weight than under pooled exposure. Choose the estimand before inspecting outcomes.
+\newpage
+\section{Evidence ledger and replication}
+\textbf{Observed pilot.} The deployed Cue 0.2.0 audio task ran for eight minutes according to the Jellyfin task page. Its status listed 44 entries with neither an intro nor an outro timestamp. A previously available marker triggered a working player seek to 139 seconds. The screenshot at 335 seconds contradicts using that seek as validation of title detection. The reason for the audio failure remains unresolved.
+
+\textbf{Local engineering checks.} A separate, undeployed prototype used a red silhouette derived from the S1E2 screenshot. It matched that image and a second screenshot from S1E1. A uniform red frame was rejected. These checks use a show-specific template. They do not measure transfer to other shows.
+
+\begin{center}
+\small
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Constructed FFmpeg fixture & Expected interval (s) & Returned interval (s)\\
+\midrule
+Internal French cue and black transition & $[2.2,21)$ & $[2.2,21)$\\
+Inserted title frame sequence & $[29,33)$ & $[29,33)$\\
+\bottomrule
+\end{tabular}
+\end{center}
+The fixture contains 20 seconds of gray, one second of black, eight seconds of gray, four seconds of the reference image and eight seconds of gray. The video rate is 4 Hz. An internal SubRip stream starts at 2.2 seconds. A same-name external subtitle starts at zero. The test explicitly selects internal stream 1. The observed start agrees with the embedded cue. It does not test Jellyfin stream enumeration, OCR, or the general model.
+
+\textbf{Replication record.} For each future run retain the media revision hash, cut duration, time base, language, track selection, decoding parameters, split manifest, model checksum and thresholds. Store annotation revisions independently from model outputs. Distribute derived measurements only where permitted. Before enabling player actions, run in observation mode and inspect errors by series. No production threshold is justified by the present pilot.
+
+\begingroup\small
+\begin{thebibliography}{9}
+\bibitem{hao} X. Hao, K. Chettiar, B. Cheung, V. Germano and R. Hamid.
+\href{https://openaccess.thecvf.com/content/WACV2021/papers/Hao_Intro_and_Recap_Detection_for_Movies_and_TV_Series_WACV_2021_paper.pdf}{Intro and Recap Detection for Movies and TV Series}. WACV, 2021.
+\bibitem{is} Intro Skipper contributors.
+\href{https://github.com/intro-skipper/intro-skipper/tree/d1fab535cad0ede07db3ded5ffb8f3b05307be91/IntroSkipper/Analyzers}{Intro Skipper analyzers}, revision \texttt{d1fab535}. Software reference.
+\bibitem{platt} A. Niculescu-Mizil and R. Caruana.
+\href{https://www.cs.cornell.edu/~alexn/papers/calibration.icml05.crc.rev3.pdf}{Predicting Good Probabilities with Supervised Learning}. ICML, 2005.
+\end{thebibliography}
+\endgroup
+\newpage
+\section{Local geometry over changing backgrounds}
+\textbf{H5 (exploratory).} On openings where the title recurs over different footage, local geometry improves visibility recall at IoU 0.5 over the same pipeline without local evidence. This target precedes trimming. Evaluate story loss separately. A title over dialogue may be correctly localized and still require abstention.
+
+\textbf{Frame representation.} Decode square display pixels using the stream aspect ratio. Resize to width 768 by area interpolation, rounding proportional height to the nearest integer (ties to even). Take 302 central rows starting at $\lfloor h/2\rfloor-151$. Mark shorter images unavailable. Compare two separate 8-bit planes, OpenCV BGR-to-gray and channel range $\max(R,G,B)-\min(R,G,B)$. The second favors saturated shapes and was developed with a saturated red logo in view. The crop sacrifices peripheral titles.
+
+\textbf{Patch correspondence.} In each plane use OpenCV 5.1 SIFT with a target of 600 features and remaining defaults. Retain reciprocal nearest descriptor pairs in Euclidean distance only when both nearest distances are strictly below 0.8 times their respective second distances. Require two neighbors each way. Sort pairs by descriptor indices. For $m\ge3$ pairs $(x_i,y_i)$ fit
+\begin{equation}
+ H(x)=sR_\theta x+b,\qquad
+ A(H)=\{i:\|H(x_i)-y_i\|_2\le3\}.
+\end{equation}
+Use \texttt{estimateAffinePartial2D} with RANSAC, three-pixel tolerance, 2000 iterations maximum, confidence 0.99 and ten refinement iterations. Recompute support after fitting. Reject missing fits, $s\notin[0.7,1.4]$ or $|\theta|>15^\circ$. Let $k$ be the smaller number of occupied inlier cells in either image, using $96\times76$ pixel cells from the crop origin. The plane passes iff
+\begin{equation}
+ D(X,Y)=\ind[|A|\ge10,\quad 2|A|\ge m,\quad k\ge4]=1 .
+\end{equation}
+Failed fits give zero. Count cells to suppress many orientations at a single corner. A repeated room can pass every condition.
+
+\textbf{Lemma 4 (local support).} Suppose a returned admissible fit has $a\ge10$ true inliers covering four cells on each side and at most $a$ other tentative pairs. Then the plane passes regardless of the positions of those other pairs.
+
+\textit{Proof.} $m\le2a$ and $|A|\ge a$. Adding support cannot decrease cell counts for the fixed fit. \hfill$\square$
+
+The premise concerns retained pairs. Background clutter may displace keypoints from the feature budget, break reciprocity or change the fit. There is no invariance claim for the full estimator.
+
+\newpage
+\section{Distinguishing an overlay from a set}
+\textbf{Temporal control.} For a query frame $X_t$ and a previous episode frame $Y_u$, seek evidence that disappears outside the candidate. At radius $d$ define, within one plane,
+\begin{align}
+ B_d &=\max_{e\in\{-d,d\}}\max\{D(X_{t+e},Y_u),D(X_t,Y_{u+e})\},\\
+ L(t,u)&=\max_{\text{plane},\,d\in\{4,12,32\}} D(X_t,Y_u)(1-B_d).
+\end{align}
+Use seconds. Exclude radii with missing control frames on either side. An empty maximum is missing. Both sides must lose support at the same radius. A camera cut can mimic this disappearance. A long static title may fail all radii.
+
+\textbf{Proposition (a sufficient rejection condition).} If every passing plane has at least one passing control for each available radius, then $L=0$ whenever defined. Conversely, one passing plane and radius with four failing controls gives $L=1$.
+
+\textit{Proof.} Each factor is binary. The first premise annihilates each product. The second supplies a product equal to one. \hfill$\square$
+
+\textbf{Candidate retrieval.} In opening zones only, sample at 2 Hz. For each query descriptor in each plane find the two closest descriptors pooled over one preceding opening. Apply the forward ratio test from Section 14 and cast one vote for the winning frame. Sum votes across planes. Verify the three highest positive counts per source, earliest first on ties. Use exact Euclidean retrieval as reference. No votes with valid inputs means zero support. Test indexed variants against this reference before deployment.
+
+\textbf{Temporal aggregation.} Take the maximum valid $L$ per query anchor. Link consecutive positive anchors only if a common source supplies matches whose times advance by 0 to 1 second per step. Require one consistent source path throughout a run. Enumerate maximal paths with at least three anchors, adding $[t_{\rm first},t_{\rm last}+0.5)$ to the opening grid if at least two seconds long and inside the zone. Keep merged anchor support across paths. Entry 25 is the fraction of valid anchors in $I$ on retained paths, missing without valid anchors. Refit all stages. Never override story vetoes.
+
+\textbf{Cost ceiling for central fits.} At 900 seconds, five sources and two planes, at most $1800\cdot5\cdot3\cdot2=54{,}000$ central fits and twelve control fits per central fit are requested. Cache by frame pair and plane. This excludes feature extraction and nearest-neighbor search, potentially dominant costs. No NAS throughput has been measured for this method.
+
+\newpage
+\section{Shared local structure in two screenshots}
+\textbf{Observed case.} We supplied the two user screenshots in episode order, including player chrome. Each entry below gives reciprocal pairs, geometric inliers and occupied cells. The decision is the logical OR of the two plane tests. No template, hue selection, subtitle or audio signal enters this comparison.
+
+\begin{center}\small
+\begin{tabular}{@{}lrrl@{}}\toprule
+Preprocessing & Gray & Channel range & Pair test\\\midrule
+Forced $768\times432$ & 24 / 14 / 2 & 79 / 22 / 4 & Fail\\
+Width 768, preserve aspect & 27 / 24 / 7 & 105 / 96 / 16 & Pass\\
+\bottomrule\end{tabular}
+\end{center}
+Forcing both screenshots to the same shape independently rescales their axes. A similarity cannot generally undo unequal axis scales. The crop also changes, so this comparison does not isolate a causal effect. We chose the second preprocessing after seeing the first failure. This is development evidence on a known pair. There are no neighboring frames to establish disappearance, duration or safe boundaries.
+
+\textbf{Constructed controls.} For each seed 0 through 19 draw a $96\times54$ random color field, enlarge to $768\times432$ and draw white text. Change the seed by 100 for an independent background. Reuse seeds across rows. The last column supplies the same backgrounds with text removed as ideal controls on both sides. These artificial controls are unavailable in real video.
+
+\begin{center}\small
+\begin{tabular}{@{}lrr@{}}\toprule
+Second image relative to first & Pair passes & With ideal controls\\\midrule
+Same title, different background & 20/20 & 20/20\\
+Different text, different background & 0/20 & ---\\
+No text, different background & 0/20 & ---\\
+No text, identical background & 20/20 & 0/20\\
+\bottomrule\end{tabular}
+\end{center}
+Dashes denote unrun tests. The identical background alone passes every raw comparison. Ideal controls test the logic of rejection under favorable conditions. They do not measure performance with camera motion, substitutions or editing.
+
+\textbf{Replication.} Run \texttt{python overlay.py} with NumPy 2.5.4 and OpenCV 5.1.0, optionally appending the two original PNG paths in order. The private bundle includes both screenshots. Section 18 adds limited retrieval and linking tests. Learned fusion and safe playback remain unevaluated.
+
+\newpage
+\section{Selection, recovery and falsification}
+\textbf{Manual precedence.} Treat an explicit user edit as a locked interval. A deletion locks the class off. Reject automatic candidates of the locked class and any intersecting a locked interval. Preserve conflicting manual edits for review and suppress automatic actions on that cut. Freeze this state before evaluation and report separately the cuts affected by locks. Never count manual successes as predictions.
+
+\textbf{Selection before calibration.} For each remaining trimmed winner $J_i$ let $w_i$ be the sigmoid of its visibility logit. These are ranking weights only. Sort by increasing end time, then start, then recap, opening, credits. Let $p_i$ be the last earlier index ending no later than its start, or zero. Set
+\begin{equation}
+ F_0=0,\qquad F_i=\max(F_{i-1},w_i+F_{p_i}).
+\end{equation}
+Backtrack, excluding $i$ on a tie. Use only these winners for downstream training and calibration. No replacement after abstention.
+
+\textbf{Lemma 5.} This maximizes total ranking weight over disjoint subsets of the preselected winners.
+
+\textit{Proof.} An optimum excluding $i$ attains the prefix optimum. Including $i$ leaves exactly the compatible prefix through $p_i$ to optimize. Induction from the empty prefix gives the recurrence. \hfill$\square$
+
+\textbf{Example.} A recap $[0,40)$ of weight 0.6 blocks an opening $[35,60)$ of weight 0.9. The recurrence retains the opening. It cannot recover an alternative recap discarded by the single-winner stage. This is no guarantee of optimal safety.
+
+\textbf{Rollback contract.} Store proposals in a separate versioned layer keyed by media hash, class and analysis version. Preserve original values including absence and record the manual revision. Swap the active pointer atomically only if the media and manual revisions still match. Rollback restores the prior pointer under the same checks. On conflict, leave user data untouched. Test crash before commit, repeated rollback, simultaneous edits and replacement cuts before enabling writes.
+
+\textbf{Falsification plan.} Two annotators label recurring titles over different footage before seeing scores. Adjudicate disagreements. Compare global only, local without controls and full visual branches with identical nonvisual inputs. Remove local proposals and feature 25 together for the first arm. Refit each. Report H5 per franchise, retrieval misses, false positives on repeated sets and channel bugs, and lost story seconds. If no eligible titles exist, report H5 unevaluable.
+
+\newpage
+\section{A cut can imitate title disappearance}
+
+\textbf{Development sample.} We decoded two 1080p HEVC cuts of \emph{Series A} using OpenCV. At 2 Hz, take the first decoded timestamp at or after each grid point (tolerance 0.1 ms, absolute error below 50 ms). We inspected contact sheets before running the matcher. One visual reading records the first positive sample and the first subsequent negative sample. Neither a second reader nor a story-safety annotation is available.
+
+\begin{center}\small
+\begin{tabular}{@{}lllr@{}}\toprule
+Role & Window (s) & Visible title (s) & Samples with title\\\midrule
+S1E1 source & $[382,402)$ & $[389.5,396)$ & 13/40\\
+S1E2 query & $[327,347)$ & $[335,343)$ & 16/40\\\bottomrule
+\end{tabular}
+\end{center}
+We used the known screenshot times to select both windows. The source pool includes all 40 frames. Section 15 retrieves up to three candidates per query and links matches. We keep the earliest reachable start per endpoint, sufficient for the union of paths lasting at least two seconds. Controls use the larger decoded neighborhoods, conservatively restricted to $\pm39$ s around each screenshot time. Missing radii cannot vote.
+
+\textbf{Adversarial check.} Pair each S1E2 frame from 327 through 332 s with its successor 0.5 s later in the same doorway shot. These frames include a moving actor and sometimes production text. None shows the series title. This deliberately bypasses retrieval and the previous-episode requirement to isolate rejection under strong visual recurrence.
+
+\begin{center}\small
+\begin{tabular}{@{}lrrr@{}}\toprule
+Query anchors retained & Title & Other S1E2 anchors & Doorway stress test\\\midrule
+Raw geometry &16/16&0/24&11/11\\
+4 s only &0/16&0/24&6/11\\
+12 s only &16/16&0/24&11/11\\
+Any available radius &16/16&0/24&11/11\\
+After linking &16/16&0/24&11/11\\\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Failure mechanism.} The linked query interval matches the sampled annotation exactly (grid IoU 1). The stress test also retains a continuous false interval $[327,332.5)$. At 12 s the surrounding frames no longer match the repeated shot. The maximum over radii accepts that disappearance even when a closer control retains support. Requiring 4 s support instead would lose every title anchor here.
+
+\textbf{Scope.} Adjacent frames are dependent. These are counts from one known positive and one constructed negative sequence, with overlapping query frames. They cannot estimate error rates on new episodes. The next comparison needs independently labelled full opening windows, especially recurring locations across episodes, translucent graphics and shots with camera motion. No skip action follows from this test.
+\clearpage
+\section{Can a repeated background veto a match?}
+
+\textbf{Prediction.} If the central structure belongs to a repeated shot, a transformation fitted to that structure should often transfer to the periphery. A graphic over different backgrounds need not transfer. The difficult case is a featureless periphery. We explicitly count abstentions there.
+
+\textbf{Design chronology.} We fixed the rule in \texttt{freeze.txt} before inspecting the new windows. We then read contact sheets and saved \texttt{labels.csv} before scoring. The implementation followed the written rule. This is a local audit trail without an independent timestamp. The reader knew the series. Episodes 1 and 2 were development material throughout.
+
+\textbf{Search.} Take the first 600 one-second bins of each cut. FFmpeg selects one frame per bin and scales it to $768\times432$. Episode 3 supplies the entire index. Episode 4 supplies all queries. The main cards occupy bins $[345,352)$ and $[304,307)$ respectively. The smaller recap cards at $[1,4)$ and $[9,12)$ are negative for the opening role but positive for wordmark visibility (clarification in Section 21). All four labels refer to visible graphics. A bin index is not a frame-accurate timestamp.
+
+On each of the two central planes in Section 18, pool the 128 strongest SIFT descriptors per reference frame, or all if fewer. Each of the corresponding query descriptors votes for the nearest frame if the nearest distance is below 0.8 times the second nearest descriptor distance. Use FLANN with four trees and 64 checks. Sum votes across planes and verify up to three positive-vote frames, breaking ties by earlier time. Apply the original full central match separately to each plane.
+
+\textbf{Spatial test.} Detect greyscale SIFT centres in rows $[0,65)$ and $[367,432)$ with a joint budget of 600. Descriptor support can cross the boundary. Put $n$ equal to the smaller peripheral count. For reciprocal ratio matches $P$ and central similarity $H$ in crop coordinates, set $d=(0,65)$ and compute
+\[
+ m=\sum_{(x,y)\in P}\ind\{\|H(x-d)-(y-d)\|_2\le4\}.
+\]
+Abstain for $n<12$. Otherwise retain the central match only for $m<0.15n$. The constants are design choices. Either plane can pass. In both arms require three consecutive query bins with reference increments in $\{0,1,2\}$. This replaces the radius check. The comparison isolates the spatial gate under shared retrieval, without comparing directly to the old pipeline.
+
+\textbf{Development check.} On the same eleven overlapping doorway pairs from Section 18, seven fail by peripheral agreement and four by sparse support. No pair survives. This is a diagnostic on one known failure.
+
+\clearpage
+\section{The only surviving interval is the recap card}
+
+The index returned 1,327 candidate frame pairs across 600 query bins. Each was verified on two planes. We project qualifying paths onto query time and merge adjacent bins. Here are all resulting intervals in seconds.
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+Query interval & Central only & With spatial gate\\
+\midrule
+$[9,12)$ recap graphic & retained & retained\\
+$[61,65)$ & retained & removed\\
+$[66,69)$ & retained & removed\\
+$[304,307)$ main title & retained & lost\\
+$[378,381)$ & retained & removed\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Where the title disappears.} The strongest vote at each title bin points to reference second 345. This is a valid constant path under the frozen rule. The channel-range plane supplies the following measurements.
+
+\begin{center}
+\begin{tabular}{rrrrrl}
+\toprule
+Query & Votes & Central inliers & $n$ & $m$ & Decision\\
+\midrule
+304 & 13 & 151 & 16 & 2 & retain\\
+305 & 10 & 151 & 6 & 0 & abstain\\
+306 & 15 & 156 & 3 & 0 & abstain\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+All other candidates at 305 and 306 also have fewer than twelve peripheral points on the smaller side. The three-bin path therefore breaks before linking. Changing the agreement fraction alone cannot rescue it.
+
+\textbf{Why the wrong interval survives.} At seconds 9, 10 and 11 the recap graphic also matches reference second 345, with 61, 63 and 69 central inliers, respectively. All three comparisons have $n=68$ and $m=0$. Even a reference restricted to the correct title among these candidates would support the wrong query role. Spatial contrast can provide evidence of localized recurrence. It cannot say why it is on screen.
+
+\textbf{Interpretation.} This is one query opening in one familiar series, with one reader. The raw arm finds the target alongside one recap card and three other intervals. The gated arm misses the target and retains a real wordmark with the wrong role for this task. Neither supports a player action. The CSV files permit a decision audit without video. Verifying retrieval and the labels requires the same cuts.
+
+\textbf{Next falsification.} Retire these episodes to development. On new series, record sparse support separately from positive background evidence. Compare this with an independent recap-role cue from on-screen text or internal subtitles. Include recap graphics that reuse the main logo. Score the two roles separately before considering a safe jump.
+\clearpage
+\section{What is the logo doing here?}
+
+\textbf{Target correction.} The earlier freeze did not unambiguously exclude a recap card. Under a visibility target, both $[9,12)$ and $[304,307)$ in S1E4 are positives. Calling the former an opening is a role error. The earlier experiment had no role classifier. We preserve its files for audit.
+
+\textbf{Development replay.} Keeping sparse comparisons in the original three-bin linker recovers both intervals and no others in the query. It also brings back doorway indices 654, 655 and 656 on the half-second grid. This reproduces the reviewer's post hoc test. A lack of peripheral features is compatible with both a real title and an ordinary scene.
+
+\textbf{Frozen conditional experiment.} For each previously unused franchise take the first two consecutive available episodes. Inspect the first 600 bins of each at 1 Hz. One reader labels every readable series wordmark including recap graphics, with contextual role opening, recap, other or uncertain. Use the lower middle index of the first opening wordmark in the reference episode. Without this label the method is unavailable. This removes retrieval as a source of error while introducing human supervision. It cannot be compared directly to Section 20.
+
+For every query bin $t$ and plane $p$, let $k_{tp}$ count central inliers after Section 19 verification, zero on failure. For successful fits log the query-to-reference scale and
+\[
+ D_{tp}=\begin{cases}
+ ? & n<12,\\
+ R & n\ge12,\ m\ge0.15n,\\
+ C & n\ge12,\ m<0.15n.
+ \end{cases}
+\quad L_A(t)=\max(\{0\}\cup\{k_{tp}:k_{tp}>0,D_{tp}\in A\}).
+\]
+Compare raw $A=\{?,R,C\}$, strict $\{C\}$ and primary $\{?,C\}$. A repeated background can veto a genuine recurring title sequence too. Unknown can support a proposal, never a jump. Take maximal positive runs of at least two bins. Greedily match by decreasing IoU at least 0.5, breaking ties by earlier prediction then label, without reuse.
+
+For run start $a$, return $+1$ (recap) for an embedded text cue starting in $[0,45)$ within 15 seconds of $a$ beginning with \emph{previously} or \emph{precedemment} after accent and case normalization. Else return $-1$ (opening) for $a\ge90$, zero (unknown) otherwise. This crude time prior can label late recaps incorrectly. No confidence is implied. Report missed logos separately from unknown or wrong roles on matched runs.
+\clearpage
+\section{Series B: the failure precedes the veto}
+
+We annotated the first two season-one cuts from contact sheets before running the comparisons. The pilot has a faint wordmark against black at the start of its fade, while the second episode places a larger red wordmark over a light background. The fade endpoints are subjective. The pilot interval $[19,27)$ selects second 22. The query opening wordmark occupies $[152,157)$. These are wordmark intervals only.
+
+\textbf{Frozen result.} No central fit survives in any of the 600 query bins on either plane. All three arms miss the one annotated event and return zero unmatched runs. Thus the primary system gets zero of one events with both location and role correct. Conditional role accuracy and precision are undefined. The ten embedded SubRip tracks yield two distinct matching cue times, 12.221 and 12.403 seconds. Neither is near the opening title. Multiple translations of one cue are dependent. These times alone do not locate the end of a recap.
+
+\textbf{Post hoc diagnostic.} The main file stores a zero sentinel for rejected fits. We separately inspected the unfiltered reciprocal matches within the labelled event. The table shows the channel-range plane. Fits below ten tentative matches are diagnostic only.
+\begin{center}
+\begin{tabular}{rrrrrr}
+\toprule
+Bin & Pairs & Scale & Inliers & Query cells & Reference cells\\
+\midrule
+152 & 13 & 0.6548 & 11 & 6 & 5\\
+153 & 17 & 0.6462 & 15 & 8 & 6\\
+154 & 11 & 0.6346 & 10 & 7 & 5\\
+155 & 7 & 0.6250 & 6 & 4 & 4\\
+156 & 8 & 0.6264 & 4 & 3 & 3\\
+\bottomrule
+\end{tabular}
+\end{center}
+The first three rows violate the minimum scale of 0.70 despite sufficient inlier counts and spatial spread. The last two cannot reach ten inliers. Grayscale yields at most three tentative pairs. Changing peripheral evidence cannot rescue a pair rejected upstream.
+
+\textbf{Design implication.} A scale estimate can be informative about a cut or a redesign even when the role does not change. Here both labels are openings. Using small scale alone to infer a recap would confound visual design with narrative function. Any wider scale search needs its own evaluation against accidental matches.
+\clearpage
+\section{Series D: when the background belongs to the opening}
+
+The two season-one cuts share a mirrored montage. We included the first faint letters after inspecting enlarged crops before scoring. The wordmark occupies $[270,275)$ in episode one and $[208,213)$ in episode two. The reference index is 272. No matching English or French prefix was found in the eight embedded SubRip tracks. The matcher cannot rule out a German cue.
+
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule
+Arm & Query run & IoU & Unmatched runs & Missed logos\\
+\midrule
+Raw & $[206,213)$ & $5/7$ & 0 & 0\\
+Strict & $[206,208)$ & 0 & 1 & 1\\
+Permissive & $[206,208)$ & 0 & 1 & 1\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The gray plane gives $m/n=5/63,7/63$ before the wordmark, then $10/63,\allowbreak 15/63,\allowbreak 28/63,\allowbreak 15/56,\allowbreak 14/55$ during it. The second plane never rescues a title bin. Both gates keep the two seconds immediately before the wordmark and remove every labelled second. There are no sparse verified comparisons here. The recurring background is part of the opening. The raw overlap is consistent with scene recognition alone.
+
+The primary run is assigned opening by time alone. It misses the logo, leaving conditional role accuracy undefined and zero of one events correct end to end. Neither new query contains a labelled recap wordmark. The recap classifier remains untested on positive events. The two franchises do not identify a benefit from retaining unknowns.
+
+\textbf{Separate audio diagnostic after annotation.} Using the first audio stream, decode 600 seconds as mono at 4 kHz. In each nonoverlapping 100 ms Hann window discard DC and average squared FFT magnitude in 40 consecutive groups of five bins. Apply $\log(1+10^4 x)$ and subtract the mean across groups. Concatenate ten windows per second and divide by the larger of the Euclidean norm and $10^{-8}$. For query and reference vectors $b,a$, search all $571^2$ pairs
+\[
+ (q,r)=\arg\max_{i,j}\frac1{30}\sum_{h=0}^{29} b_{i+h}^{\top} a_{j+h}.
+\]
+The winner $(134,196)$ scores 0.9483. The best different lag scores 0.8623. The lag $+62$ coincides with $270-208$. It was visible to the analyst before this exploratory search. Audio remains similar at query second 215 (0.917), beyond the wordmark. Neither the maximum nor the lag defines a safe end.
+
+\textbf{Status.} At the v0.6 checkpoint, two of three planned new franchises are available. One reader, no independent timestamp. Keep the third comparison unchanged. A future study should separately annotate recurring sequences, wordmarks, roles and safe actions. Compare audio alignment alone against a joint sequence model on further untouched franchises.
+
+
+\newpage
+\section{Series F: two clocks}
+\textbf{Design.} This completes the three-franchise visual screen. Only this last pair tests the newly frozen audio rule prospectively. We used a single edition, season one, episodes 1 and 2, reference and query respectively. The protocol in \texttt{freeze7.txt} preceded inspection. Labels preceded numerical scores. A single analyst could see the obvious synchrony. Only the audio search was label-free. Local hashes provide file identity without independent proof of chronology.
+
+\textbf{Annotation.} Review the first 600 seconds on one-second contact sheets, enlarge the transitions and listen around them. Let $V$ denote readable text and $O$ the dedicated opening from the earlier identifiable theme or montage onset to the return of narrative imagery. Include intervening black here. This convention resolves an ambiguity in the freeze before scoring. A different convention ends both montages at 48.96 s. Neither convention certifies the safe action $G$.
+
+Both tracks start with about a second of silence and black, followed by the orchestral attack and montage. Letters are still resolving at second 9, counted as readable by one reader. A shared explosion gives way to black. FFmpeg at $160\times90$ with \texttt{blackdetect=d=0.1:pix\_th=0.03} gives black intervals $[48.96,50.12)$ and $[48.96,51.84)$. A photograph returns in E1 and a face fades in for E2. We round these returns to seconds. The acoustic decay continues over different images. These boundaries depend on the fade threshold.
+
+\begin{center}
+\begin{tabular}{lccccc}
+\toprule
+Episode & $V$ & $O$ & Audio & Errors (s) & IoU on $O$\\
+\midrule
+E2 query & $[9,14)$ & $[1,52)$ & $[1,53)$ & $0,+1$ & $51/52$\\
+E1 reference & $[9,14)$ & $[1,50)$ & $[1,53)$ & $0,+3$ & $49/52$\\
+\bottomrule
+\end{tabular}
+\end{center}
+Signed errors are predicted minus annotated. Relative to the unrounded image returns the overruns are 1.16 and 2.88 seconds. Relative to the explosion cut both are 4.04 seconds. These are endpoint differences, not measurements of lost dialogue or annotated story.
+
+\textbf{Unchanged visual screen.} With E1 second 11 as seed, raw and permissive recover $[10,14)$ in E2 (IoU 0.80 against $V$). Grayscale inlier counts are 49, 175, 107 and 104. All four have $n=0$. Strict loses the title. Permissive keeps it but assigns unknown role before second 90. The only internal subtitle stream inspected is image-based PGS, outside our text parser. Among Series B, Series D and this query, only this last primary wordmark matches. None yields a matched opening with correct primary role.
+
+\newpage
+\section{What survives the audio search?}
+Use the features and exhaustive search of Section 23. Resolve ties by earliest query then reference. For peak mean below 0.85 abstain. At winning lag $d=r-q$, form
+\[
+ A_d=\{i:0\le i,i+d<600,\ b_i^\top a_{i+d}\ge 0.82\}.
+\]
+Take the longest consecutive run inside $A_d\cap[q,q+30)$, earliest on ties. Extend to its full connected component in $A_d$. Abstain if absent or shorter than ten seconds. These thresholds were chosen after Series D. The initial Series F decode was 16 samples short and failed before scoring. Requesting 601 seconds and retaining the first 2,400,000 samples fixed the input length without padding or changing the rule.
+
+\begin{center}
+\begin{tabular}{lrrrrr}
+\toprule
+Pair & $(q,r)$ & Mean & $d$ & Other lag (mean) & Query output\\
+\midrule
+Series F & $(4,4)$ & .9994 & 0 & $+1$ (.7186) & $[1,53)$\\
+Series D & $(134,196)$ & .9483 & 62 & $+51$ (.8623) & $[131,218)$\\
+Series B & $(454,338)$ & .7246 & $-116$ & $-152$ (.7195) & abstain\\
+\bottomrule
+\end{tabular}
+\end{center}
+Outside five seconds of the best lag, Series F peaks at $(295,23)$ with .7008. The other rows retain their runners-up. Series D's second peak compares $[179,209)$ with $[230,260)$, inside the recurring passage on both sides. Its cause is unresolved. The winning reference span is $[193,280)$. Both wordmarks start 77 seconds into the detected runs. Series D and Series B are exploratory, without independent full-opening labels.
+
+\textbf{A boundary failure.} On Series F, cosine values at seconds 50 through 53 are .9964, .9744, .8612 and .1335. Thus the frozen extension crosses the visual returns. Even an ideal common endpoint cannot fit both returns exactly.
+
+\textbf{Proposition (shared endpoint).} Let the true ends be $e_q,e_r$. For any predicted query end $t$ and fixed lag $d$,
+\[
+ \max(|t-e_q|,|t+d-e_r|)\ge \tfrac12|e_q-(e_r-d)|.
+\]
+\textit{Proof.} Apply the triangle inequality through $t$ and bound the sum by twice its largest term. The midpoint attains equality in continuous time. $\square$
+
+The rounded example forces at least one second of worst-case error. A conservative common end of 50 avoids both rounded overruns but leaves two seconds in E2. This is an oracle illustration. Future tests should estimate each return separately using shot transitions near an acoustic candidate, with abstention on unresolved overlaps. No deployment follows from these three pairs.
+\newpage
+\section{What the audit reproduces}
+
+\textbf{Scope.} Sections 1--25 preserve the proposals and successive development studies. The current executable policy for the research harness is specified in Sections 27--29. Nothing in this revision changes the installed player. In particular, the safety rule remains closed.
+
+\textbf{Independent calculation.} We unpacked the original v0.7 archive, checked its CRCs and protocol digest, ran its decision scripts, and independently convolved each matrix diagonal with a uniform kernel of length 30. A separate grouping of threshold exceedances reproduces the spans in Section 25. This tests reduction from matrices, leaving decoding and the annotations outside the replication. The six figures of the illustrated audit were checked against this distinction. Its qualitative grades are editorial judgments.
+
+\begin{center}\small
+\begin{tabular}{lrrrr}
+\toprule
+Pair & Best & Runner-up & Margin & Bins over threshold\\
+\midrule
+Series F & .999431 & .718575 & .280855 & 30 / 9\\
+Series D & .948332 & .862301 & .086030 & 30 / 22\\
+Series B & .724623 & .719494 & .005129 & 8 / 7\\
+\bottomrule
+\end{tabular}
+\end{center}
+Counts are seconds at or above .82 in the two winning windows at distinct lags. They are dependent. Series F's adjacent lags $+1,-1$ are nearly tied for second. Series D's next lags $51,73$ flank $62$ by eleven seconds inside the repeated sequence. Periodic music is a possible explanation requiring further evidence. Series B's competitors share part of their query but use different references. Its failure does not identify a cause.
+
+\textbf{Visual check.} Series F has precisely four nonzero rows, with 49, 175, 107 and 104 inliers and $n=0$. The strict rule discards all four. Raw and permissive recognition give $[10,14)$ with IoU .8 and unknown role. Series D's peripheral agreement removes all five bins of the annotated word. Series B has no accepted bin. These are checks on retained scores. A rejected row stores zeros even when tentative matches exist.
+
+\textbf{Risk.} For independent identically sampled active franchises under a fixed policy, zero failures give $U=1-\delta^{1/n}$ for the probability of at least one failure. With at most $M$ offers per active franchise the worst pooled risk is bounded by $MU/(1+(M-1)U)$. Integer enumeration gives 59 for franchise risk alone, 344 for pooled risk with $M=6$, and 469 per class for three simultaneous claims with $\delta=.05/3$, all at a 5\% target. The pilot cannot support these claims.
+
+\newpage
+\section{Three objects and two clocks}
+
+Write $V$ for readable title visibility, $O$ for the opening sequence and $G$ for a permissible jump. Allow separate components, empty sets, and a distinct unknown state for each. Impose no nesting. A recurring montage can contain protected story. A title can also occur in a recap. In this experiment we estimate a \emph{visual proxy} for $O$ ending at the first return to story after black. An earlier music onset is unresolved for E3. No $G$ label was adjudicated.
+
+\textbf{Corollary (known endpoints).} In the setting of Section 25 put $x=e_q$ and $y=e_r-d$. Subject to both no-overrun constraints, the latest common query endpoint and the minimum worst shortfall are
+\[
+ t^*=\min(x,y),\qquad \min_{t\le\min(x,y)}\max(x-t,y-t)=|x-y|.
+\]
+\textit{Proof.} The feasible half-line ends at the smaller endpoint. The objective $\max(x,y)-t$ decreases strictly up to that point. Substitution yields the claim. If a fixed start exceeds $t^*$ no positive common action exists. $\square$
+
+For the rounded Series F example the absolute minimax optimum is 51, whereas the constrained optimum is 50, leaving two seconds in E2. Both calculations assume known ends. On the original diagonal the values at seconds 50--54 are .9964, .9744, .8612, .1335 and $-.0799$. The audio continuation at .82 crosses both returns. Overruns of three and one seconds measure disagreement with $O$ alone.
+
+\textbf{Extension (interval uncertainty).} If $x\in[L_x,U_x]$ and $y\in[L_y,U_y]$ with every pair possible, the latest robust endpoint is $s=\min(L_x,L_y)$. Its worst shortfall is $\max(U_x,U_y)-s$. Indeed both lower endpoints must be respected and either upper endpoint may occur. The same monotonicity proof applies. This is a deterministic statement conditional on valid bounds. The single-reader uncertainties here have no guaranteed coverage.
+
+\textbf{Why local evidence matters.} For a predicted interval $J$, report $|O\setminus J|$ and $|J\setminus O|$ separately. Neither equals protected duration $|J\cap S|$ in general. Even exact agreement with a montage boundary cannot certify a skip. The inequalities above apply to end times only and make no claim of mathematical novelty.
+
+\newpage
+\section{Frozen development experiment}
+
+\textbf{Sampling.} No new franchise was available. E1 and E2 of Series F are known development cases. E3 contributes a previously unscored 150-second prefix. Extraction of E4 stopped during transfer, leaving only 48.3415 seconds of mono samples. E4 is a censoring test. The local protocol and code digests precede E3 visual reading, then the labels were hashed before new scores. This chronology is self-reported. No external timestamp or second reader was available.
+
+\textbf{Acoustics.} Use centred band vectors $z_i$ at 10 Hz. Set $u_i=z_i/\max(\|z_i\|,10^{-8})$. Compare $u_i$ directly or concatenate ten successive $u_i$ and normalize again. This paired coarse control differs from the historical normalization. Discard incomplete bins. For hop $h$ and window $W$ seconds, let $k=W/h$ and compute
+\[
+ P_W(d)=\max_j k^{-1}\sum_{i=0}^{k-1}u_{j+i}^{\top}u'_{j+i+d}
+\]
+over complete feasible windows using the corresponding features. Keep the top three distinct lags with earliest query then reference ties. Report 30 seconds as primary and 10 and 20 separately. Section 25's extension applies in physical seconds. Reject components reaching the observed right edge. A left-edge component is not similarly protected, a limitation. The 20-second ideal match diluted by ten zero seconds scores $2/3$ at 30 seconds. A unit test verifies this failure.
+
+\textbf{Vision.} Reduce grayscale frames at 1 Hz to $12\times8$ area averages, subtract frame mean, normalize, and zero low-contrast vectors (standard deviation below 5 on the byte scale). For $V$ alone compare to E1 second 11, joining at least two consecutive cosines of .85 or higher. Coarse composition can match before legibility. For $O$, E1/E2 use the historical acoustic seed. E3 uses the separate 30-second visual peak against E1, threshold .85, extending at .82. Peripheral agreement has no veto.
+
+\textbf{Role and endpoints.} An internal cue within 15 seconds would take priority. Only bitmap subtitles were identified for E3 and no text cue was supplied. A seed of at least ten seconds with at least 60\% aligned visual bins scoring .8 becomes an opening hypothesis in these prefixes. Otherwise abstain. For each endpoint independently require exactly one black exit within five seconds, after at least .4 seconds black and followed by a full second of nonblack bins. Black means at least 98\% of pixels below 15. Reject reversed or missing bounds. One-second sampling rounds the minimum black duration up to a bin.
+
+\newpage
+\section{Results and a falsification}
+
+\begin{center}\small
+\begin{tabular}{lrrrl}
+\toprule
+Audio query & 10 s & 20 s & 30 s & Decision at 30 s\\
+\midrule
+F E2 & .9996 & .9995 & .9994 & $[1,53)$\\
+Series D E2 & .9601 & .9583 & .9483 & $[131,218)$\\
+Series B E2 & .8297 & .7744 & .7246 & abstain\\
+F E4, 1 s & .9981 & .9980 & .9979 & censored\\
+F E4, .1 s & .9981 & .9980 & .9979 & censored\\
+\bottomrule
+\end{tabular}
+\end{center}
+The E4 peak at zero lag persists to 48.3 seconds on the fine grid. Adjacent lags $+.1,-.1$ score .8680 and .8672. There is no observed fractional ground truth here. A synthetic seven-bin delay checks indexing. The fine matrix occupies 5,792,136 bytes versus 57,216 coarse. One Windows run including all three searches took .530 versus .226 seconds, excluding extraction. Timing includes repeated peak computation. These are matrix sizes, not process peaks. E3 extraction over SMB took 10.26 seconds for 150 seconds on the client. No server-side benchmark was run.
+
+\begin{center}\small
+\begin{tabular}{lrrrrr}
+\toprule
+Episode & Seed & Local $O$ & Start error & End error & IoU\\
+\midrule
+E1 & $[1,53)$ & $[1,50)$ & 0 & 0 & 1\\
+E2 & $[1,53)$ & $[1,52)$ & 0 & 0 & 1\\
+E3 & $[1,49)$ & $[1,50.6)$ & 0 & $+.1$ & .9980\\
+\bottomrule
+\end{tabular}
+\end{center}
+The E3 fade was first visible around 50.5 and clearer by 50.7. Its error lies within this ambiguity. All three openings were labelled opening by the rule. E1 is a self-comparison. All title candidates were $[8,14)$ against $[9,14)$, one second early, IoU $5/6$. At IoU .5 there were zero unmatched predictions or misses per episode for either task. No annotated opening time remained uncovered. Outside time was 0, 0 and .1 seconds. All three jump decisions abstained. Narrative loss for hypothetical jumps is unknown.
+
+\textbf{Post-hoc counterexample.} Copy E3 story features from $[60,100)$ between independent flanks and insert black separators in the local trace. The rule calls this story an opening and returns $[10,51)$ in fixture time. Thus even a clean local transition plus perfect recurrence fails to identify narrative function. The fixture measures logical vulnerability only. Recaps, closing credits, OCR, rollback, manual edits and multilingual fusion remain unvalidated. A prospective test requires new franchises, independent readers, protected-story labels and a witnessed freeze.
+
+\medskip
+\textbf{Visual returns near the end of the montage (seconds).}
+
+\begin{center}
+\setlength{\unitlength}{1pt}
+\begin{picture}(360,92)
+\multiput(60,12)(45,0){7}{\color{gray!40}\line(0,1){67}}
+\put(0,65){\small E1}
+\put(0,43){\small E2}
+\put(0,21){\small E3}
+\put(60,65){\color{accent}\rule{90pt}{6pt}}
+\put(150,65){\color{red!65!black}\rule{135pt}{6pt}}
+\put(60,43){\color{accent}\rule{180pt}{6pt}}
+\put(240,43){\color{red!65!black}\rule{45pt}{6pt}}
+\put(60,21){\color{accent}\rule{112.5pt}{6pt}}
+\put(172.5,21){\color{red!65!black}\rule{4.5pt}{6pt}}
+\put(150,62){\line(0,1){12}}\put(240,40){\line(0,1){12}}\put(177,18){\line(0,1){12}}
+\put(55,0){\small 48}\put(100,0){\small 49}\put(145,0){\small 50}\put(190,0){\small 51}\put(235,0){\small 52}\put(280,0){\small 53}\put(325,0){\small 54}
+\end{picture}
+\end{center}
+{\small Teal ends at the annotation. Black ticks show local estimates. Red shows the historical audio overrun for E1 and E2 and the local residual for E3.}
+\clearpage
+\section{From excerpts to complete episodes (0.9)}
+The earlier return-to-picture rule relied on a distinctive black separator. To ask where it fails, we moved to four additional groups. C contributes three episodes, J and S two each and G one. Each group is a franchise. S denotes a group only in the tables below. In formulas $S$ remains the protected set. A single visual reading supplied approximate labels before scoring. The protocol used opening prefixes of 600 seconds and final windows of 120 seconds. These windows define the primary experiment. The subsequent full-episode extension is exploratory.
+
+We decoded mono audio at 4 kHz and used 400 samples per bin. The 200 positive Fourier coefficients were pooled into 40 successive bands of five. We log-compressed energy, centred each vector and divided by its norm with a numerical floor. A 20-second anchor averages 200 cosine scores. A mean of at least .85 permits a search for a contiguous run of at least 100 bins above or equal to .82. Choose maximum overlap with the anchor, then the earliest run. This single-winner design can suppress another true event. The role and boundary calculations were separate.
+
+\begin{center}\small
+\begin{tabular}{llll}
+\toprule
+Query & Opening in full cut & Prefix output & Credit fragment in tail\\\midrule
+C1 & $[667,729)$ & absent from prefix & $[1.6,21.4)$\\
+C2 & $[303,362)$ & none & $[6.5,26.3)$\\
+C3 & $[255,314)$ & none & $[4.3,23.3)$\\
+J1 & $[540,600)$ & censored & none\\
+J2 & $[71,132)$ & none & none\\
+S1 & $[174,264)$ & $[173.8,264)$ & none\\
+S2 & $[113,203)$ & $[112.8,203)$ & none\\
+G1 & $[437,537)$ & singleton & singleton\\\bottomrule
+\end{tabular}\end{center}
+The last column is relative to the tail. The credit reference for C1 is $[4,120)$ in that coordinate system. The first fragment leaves 98.6 seconds uncovered. In the prefix experiment J1 touches the right boundary. Counting this as a fully observed negative would hide the censoring mechanism.
+
+In the complete search, two of seven paired queries match at intersection over union (IoU) .5. Both are translations of the same S pair. No credit match survives in seven paired queries. The S2 IoU is $90/90.2$. The numerical .2-second onset difference is smaller than the uncertainty of the visual reading.
+\clearpage
+\section{Why high mean similarity fails (0.9--0.10)}
+In J2 the exhaustive maximum is .963593. The four subthreshold bins are 29, 121, 151 and 161, indexed from zero. The internal runs are separated even though 196 of 200 bins pass. The longest span inside this anchor is $121-29-1=91$ bins. Exterior extension can in principle rescue an edge run, so this arithmetic alone does not prove rejection. The archived strict extraction also fails on this anchor.
+\begin{center}
+\setlength{\unitlength}{.65mm}
+\begin{picture}(210,38)
+\put(3,20){\color{ink}\rule{130mm}{4pt}}
+\multiput(3,14)(65,0){3}{\line(0,1){4}}
+\put(3,5){\small 0}\put(68,5){\small 6.5}\put(133,5){\small 13}\put(193,5){\small 20 s}
+\put(32,16){\color{rust}\rule{1mm}{10pt}}
+\put(124,16){\color{rust}\rule{1mm}{10pt}}
+\put(154,16){\color{rust}\rule{1mm}{10pt}}
+\put(164,16){\color{rust}\rule{1mm}{10pt}}
+\put(43,29){\small 9.1 seconds uninterrupted}
+\end{picture}
+
+\small Four weak bins in a twenty-second window. Marks are widened for visibility.
+\end{center}
+For a similarity sequence $z_t$ set $b_t=\mathbf{1}\{z_t\geq .82\}$. The density mask counts nine hits in eleven centred bins with zero padding. Gap repair and closing fill bounded internal gaps of at most two and five bins respectively. Hysteresis retains components above .72 touching .82. For the optimized arm maximize over binary sequences $u$, starting off,
+\[
+ \sum_t u_t(4b_t-3)-8\sum_t (1-u_{t-1})u_t .
+\]
+Keeping the best value ending on and off suffices: the next increment depends only on the previous state. Backtracking a maximizing predecessor reconstructs a solution in linear time.
+
+\begin{center}
+\begin{tabular}{llr}
+\toprule Rule & J2 prefix interval before censoring & Duration (s)\\\midrule
+Strict & none & ---\\
+Density & $[71.5,130.5)$ &59.0\\
+Short gaps & $[71.2,130.8)$ &59.6\\
+Hysteresis & $[70.6,130.8)$ &60.2\\
+Closing & $[70.7,130.8)$ &60.1\\
+Optimized & $[71.2,130.8)$ &59.6\\\bottomrule
+\end{tabular}\end{center}
+Two distinct .97 scenes separated by two .74 bins merge in every tolerant arm. Even a ten-bin break can be bridged by hysteresis. An improvement on J2 cannot decide how much narrative to sacrifice.
+\clearpage
+\section{Exhaustive scores within a memory budget}
+For query $x$, reference $y$ and lag $d$, define $P_d(a)=0$ at the first valid index $a=\max(0,-d)$. For every valid pair update
+\[
+ P_d(t+1)=P_d(t)+x_t^\top y_{t+d},\qquad
+ A(i,d)=\frac{P_d(i+w)-P_d(i)}{w}.
+\]
+Cancellation of the common prefix proves equality with the direct sum in exact arithmetic. A block of $B$ starts needs $B+w-1$ query vectors, including its halo. Every complete window belongs to exactly one block of starts. Storing only these skewed rows against $m$ reference bins takes $O((B+w)(m+B+w))$ numbers, with the original quadratic pair count. This trades memory for repeated halo work. No assumption about a short opening is needed.
+
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule Search & Total seconds & Peak MB & Matching best lags\\\midrule
+Direct &5.32&331.51&14/14\\
+Approximate &.339&44.97&9/14\\
+Blocked &7.33&118.85&14/14\\\bottomrule
+\end{tabular}
+
+\medskip
+\begin{tabular}{ll}
+Direct & \textcolor{ink}{\rule{99.45mm}{6pt}}\\
+Approximate & \textcolor{rust}{\rule{13.49mm}{6pt}}\\
+Blocked & \textcolor{accent}{\rule{35.66mm}{6pt}}
+\end{tabular}
+
+\small Peak process memory in the fourteen directed excerpt comparisons.
+\end{center}
+The historical implementation used $B=256$ and $w=200$. The largest observed absolute score difference was $8.55\cdot10^{-15}$. The approximate search reduced the J score from .9636 to .7776. On ten full directed comparisons the blocked benchmark used 270.2 seconds summed and peaked at 542.1 MB. These measurements do not predict performance on a different storage system.
+
+\textbf{Where exhaustiveness ends.} Selecting the best lag for each start discards tied locations. If a reference contains the same query twice, with displacements 0 and 300 bins, the first maximum can erase the second. Spacing then removes nearby starts. In the later 24 searches, 266 seeds survive and 45,863 starts above threshold are suppressed. Sixteen comparisons have an example of a different discarded lag. Eleven examples support a dense core. None is thereby established as a missed opening.
+\clearpage
+\section{Reconstructing missing context (0.10)}
+A recurring core is indexed by a pair. It is not necessarily a maximal opening in either episode. For C1, $K=[686,703.1)$ occupies just $17.1/62$ of $O=[667,729)$. A strict seed extended to $[667,726)$ still loses the last three seconds. The title appears around 722--726 seconds, after the core ends.
+\begin{center}
+\begin{tabular}{ll}
+Opening &\textcolor{ink}{\rule{93mm}{7pt}}\\
+Core &\hspace*{28.5mm}\textcolor{rust}{\rule{25.65mm}{7pt}}\\
+Reconstruction &\textcolor{accent}{\rule{88.5mm}{7pt}}\\
+Visible title &\hspace*{82.5mm}\rule{6mm}{7pt}
+\end{tabular}
+
+\small C1. Common origin 667 seconds. Scale 1.5 mm per second.
+\end{center}
+The extension walks left and right in one-second steps until three consecutive failures. Support is audio or visual similarity at least .80, joint support at .70 and .55 respectively, or title OCR with audio at least .60. The historical title OCR covers only the first 600 seconds, so the late C1 title cannot explain this recovery. The rule cannot contract a core that already starts too early.
+
+\begin{center}\small
+\begin{tabular}{lrrrrrr}
+\toprule
+All references & Core vs $O$ & Extended & Extra & $S$ seconds & Role hits & Extra roles\\\midrule
+Strict &2&7&6&36&4&2\\
+Density &7&7&5&8&4&2\\
+Short gaps &7&7&11&45&4&1\\
+Hysteresis &7&7&11&39&4&3\\
+Closing &7&7&23&58&4&0\\
+Optimized &7&7&7&45&4&1\\\bottomrule
+\end{tabular}\end{center}
+All seven openings were known development examples. Core overlap with $O$ is not evaluation against independently labelled cores. Extra proposals count unmatched intervals. Exposure sums intersections with partial protected story. In S2 the dense output $[105,202.7)$ overlaps seven seconds of protected story despite matching $[113,203)$.
+
+Define reference support as the number of other episodes with a matching core divided by all other eligible episodes. For a singleton the fraction is undefined. With C1 alone, C3 extends to 331 seconds, seventeen seconds beyond the annotated end. Adding C2 moves the endpoint to 313, one second early. Across queries the single-reference dense variant has three extra proposals and 25 protected seconds versus five and eight for multiple references. More references shift errors rather than uniformly improving results.
+\clearpage
+\section{Track selection and credits}
+In the paired S excerpts the two tracks can change support even when the underlying timing agrees. In this table the query language is listed first. PT and EN denote Portuguese and English.
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule Pair & Mean (\%) & Strict (s) & Density (s)\\\midrule
+PT/PT &99.06&112.8--203.0&112.6--202.7\\
+PT/EN &94.34&123.3--159.2&107.7--202.7\\
+EN/PT &91.74&none&117.2--202.7\\
+EN/EN &98.83&112.4--203.0&108.8--202.7\\\bottomrule
+\end{tabular}\end{center}
+The PT/EN dense interval intersects $[55,112)$ for 4.3 seconds. Selecting a common language is useful for controlling one source of variation. It cannot certify boundaries. These experiments include neither music separation nor a validated dialogue veto.
+
+\textbf{Credits as a separate task.} On eight development episodes, a structural detector using brightness bands, displacement, audio continuity, visual change and terminal OCR produced 124 candidates. Three matched and 121 remained unmatched. Summed protected exposure reached 20 seconds. A retrospective OCR alternative sampled every five seconds and filled up to three missing samples. It matched eight of eight terminal windows and none of eight initial windows. This comparison omits the middle. In all eight synthetic interruptions it absorbed the ten-second narrative insert.
+
+\begin{center}\small
+\begin{tabular}{lrrrrrrrr}
+\toprule Terminal IoU & C1&C2&C3&S1&S2&G1&J1&J2\\\midrule
+Initial &.19&.12&.19&.41&.41&.97&.52&.67\\
+Retrospective OCR &1&1&.98&1&1&.92&.91&.91\\\bottomrule
+\end{tabular}\end{center}
+The apparent success is conditional on terminal sampling. Later, continuous one-second OCR retaining components of at least three seconds with two or more text lines gave 49 seconds inside credits out of 155 retained in Q1 and 164 out of 248 in the singleton. The respective intersections with known story were 35 and 12 seconds. These are temporal occupancy fractions. They cannot be counted as event precision.
+
+A ten-second silent story with no text may split two cards. Render two subtitle lines over the same story and the text threshold continues to pass. The same issue arises after the last card. The presence of text and absence of speech do not jointly imply permission to jump.
+\clearpage
+\section{What actually transferred (0.11)}
+This was a separate cohort from C, J, S and G. The initial paired group P and a singleton were available. Two planned first seasons were unavailable. Q is a later season and R a replacement series. Their results are exploratory. Annotation precedes scoring by local records only. One AI reader marked coarse whole-episode sheets and one-second refinements. The annotated core is a visual proxy. Neither a second reader nor exhaustive protected intervals were available.
+
+\begin{center}\small
+\begin{tabular}{lrrrrr}
+\toprule Group & Episodes & Opening (s) & Title (s) & Strict hits & Dense hits\\\midrule
+P &1--3&6--96&86--89&3&3\\
+Q &1--2&1--6&4--6&0&0\\
+Q &3&1--30 disputed&---&0&0\\
+R &1&301--310&301--310&0&0\\
+R &2&331--408&403--408&1&1\\
+R &3&135--213&207--213&1&1\\
+Singleton &1&506--555&544--551&---&---\\\bottomrule
+\end{tabular}\end{center}
+In P, five-second OCR samples at 85 and 90 miss the title entirely. Dense onset errors are $-5,-5.5,-6$ seconds and end errors are $+.7,+.5,+.4$. A preceding network identifier is a plausible contributor. The directed visual core count improves from two to four of six but no opening role is recovered. In R two of three openings match using multiple references, versus one with a single reference. R1 is shorter than the minimum run.
+
+\textbf{Retrospective contraction.} Keep seconds where $(a\ge .85\ \land\ v\ge .70)$ or $v\ge .95$, requiring three supported seconds in a centred five-second window. In a search around the core form the envelope of survivors, require occupancy .45 and core IoU .20, and deduplicate after moving the bounds. Classify as opening at 30 seconds unless credits have priority. All three P roles now match, but the result is $[0,96)$ in every case. In C2 a credit fragment at $[2431,2468)$ becomes an opening. Thus a change that appears to repair role classification can still fail on both location and semantics.
+
+The next sections audit these counts and test the more conservative alternative of not connecting disconnected components. No new test franchise is introduced.
 \section{What is the target?}
 For an episode with presentation timeline $[0,T)$, let $V$ denote times at which the series wordmark is visible, $K_{ij}$ a recurring core shared with another cut, $O$ the editorial opening and $C$ the credits. Let $S$ contain protected narrative and $G$ denote intervals explicitly judged dispensable. These sets need not be single intervals. In particular $C\cap S$ may be nonempty. A title in a recap is evidence for $V$ without establishing membership in $O$.
 \newpage
@@ -40,11 +936,11 @@ Detector & Matched & Unmatched\\\midrule
 \pair{Credits}{5}{44}
 \bottomrule
 \end{tabular}\\[4pt]
-\small Figure 1. One millimetre per proposal. Credits include the singleton.
+\small  One millimetre per proposal. Credits include the singleton.
 \end{center}
 Mean absolute onset and end errors conditional on matching are 3.40 and 0.56 seconds for strict, 3.42 and 0.72 for density. Unique intersection with partial $S$ rises from 3 to 34.5 seconds, versus 6 to 34.5 when summed over candidates. Credits match five episodes out of ten with 49 proposals. In one episode 36 seconds of credits coincide with annotated narrative. These are exposures, not executed skips.
 \newpage
-\section{A component experiment}
+\section{A component experiment (0.12)}
 The historical score uses normalized, mean-centred log energy in 40 bands over 100\,ms Hann windows. Fix the archived English-preferred anchors from the full scan. For lag $d$ in bins define $b_t=\mathbf{1}\{\langle x_t,y_{t+d}\rangle\ge .82\}$. Strict keeps $b_t=1$. Density requires at least nine positives in eleven centred bins with zero padding. Among runs overlapping the 200-bin anchor choose the one with greatest intersection, earliest on ties, and require 100 bins. This defines the conditional core $K$.
 
 Inside full seconds of $K$, round the lag to seconds (ties to even). Keep connected runs of one-second visual cosine at least .70 between centred, normalized spatial grids. Ignore runs shorter than three seconds. Hypothesize an opening only for runs of at least ten seconds covering less than 90 percent of the episode. Collapse exact duplicate intervals per query. No OCR, extension, new anchor retrieval or tuning is included. These thresholds are design choices. The rule was recorded locally before this diagnostic, after access to historical outcomes.
@@ -56,7 +952,7 @@ Strict components &2&4&6&2/3&0/3\\
 Dense components &3&9&4&3/3&0/3\\\bottomrule
 \end{tabular}
 \end{center}
-Group Q has no hits or proposals. In R the dense rule isolates only eleven seconds in each of two long openings. Against lengths 77 and 78 seconds even containment gives at most $11/77$ and $11/78$. This failure survives a correct role guess. The new counts combine a role filter and localization, so differences from Figure 1 are not causal estimates of splitting alone.
+Group Q has no hits or proposals. In R the dense rule isolates only eleven seconds in each of two long openings. Against lengths 77 and 78 seconds even containment gives at most $11/77$ and $11/78$. This failure survives a correct role guess. The new counts combine a role filter and localization, so differences from the historical counts are not causal estimates of splitting alone.
 \begin{center}
 \begin{tabular}{ll}
 R, query 2 &\textcolor{ink}{\rule{77mm}{7pt}}\\
@@ -64,7 +960,7 @@ Proposal &\hspace*{66mm}\textcolor{rust}{\rule{11mm}{7pt}}\\
 R, query 3 &\textcolor{ink}{\rule{78mm}{7pt}}\\
 Proposal &\hspace*{66mm}\textcolor{rust}{\rule{11mm}{7pt}}
 \end{tabular}\\[4pt]
-\small Figure 2. Intervals relative to annotated onset, one millimetre per second.
+\small  Intervals relative to annotated onset, one millimetre per second.
 \end{center}
 The five-second Q example has mean visual similarity .99994 but only 27 of 50 audio bins pass. This comparison conditions on known boundaries. A short visual repeat is a review lead only.
 \newpage
@@ -89,4 +985,5 @@ The local prototype keeps machine output immutable within each analysis, records
 
 A future test should sample episodes independently of reports, blind two readers to proposals, adjudicate disjoint protected and dispensable intervals, and lock the model before scoring new franchises. Report abstention, unmatched events per hour, signed errors and unique protected overlap by franchise. No safety claim follows from the present data. The local worker uses a different image pipeline, bounded references and optional OCR. The conditional replay above does not validate that product end to end.
 \end{document}
+
 

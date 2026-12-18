@@ -61,6 +61,7 @@ See [contribution guidelines](CONTRIBUTING.md). License pending. No distribution
 
 ## Research
 
-[Episode segmentation under partial supervision](docs/paper-v012.pdf) · [LaTeX](docs/paper-v012.tex)
+[When is it safe to skip? · Cumulative paper, v0.1–0.12](docs/paper-v012.pdf) · [LaTeX](docs/paper-v012.tex)
 
-Development results illustrate both missed openings and false detections. No safety certification. Private datasets and feedback stay outside this repository.
+The 41-page manuscript follows the project from the first mistimed jump through visual matching, audio alignment, negative results and viewer feedback. No safety certification. Private datasets and feedback stay outside this repository.
+
