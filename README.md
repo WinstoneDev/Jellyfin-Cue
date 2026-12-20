@@ -2,7 +2,7 @@
 
 <img src="assets/branding/banner.png" width="100%" alt="Cue. Episode segment review for Jellyfin">
 
-[![Preview](https://img.shields.io/badge/preview-0.14.0.0-694acc)](CHANGELOG.md)
+[![Preview](https://img.shields.io/badge/preview-0.15.0.0-694acc)](CHANGELOG.md)
 [![Tested](https://img.shields.io/badge/Jellyfin-12.4.0-138378)](docs/testing.md)
 [![Mode](https://img.shields.io/badge/mode-manual%20approval-383956)](#review-workflow)
 
@@ -11,6 +11,12 @@
 </div>
 
 Cue finds possible intros, recaps and credits. Viewers can report a bad detection or supply missing timestamps. Administrators decide what belongs on a private reviewed timeline. **Only an explicit admin approval for the web player can show a button. No automatic seeks or Jellyfin Media Segments.**
+
+## Fast intro
+
+New configurations default to **Fast intro**. Existing profiles are preserved. To switch, select Fast intro in settings, save and pause, then start the selected episode. Changing profiles invalidates prior analysis keys. Reviews are kept in history but approvals for a different analysis do not carry over.
+
+Cue compares full audio tracks first, then checks only merged windows around recurring audio. A targeted result can miss recaps, credits and openings without shared music. Use **Compare** for full video and subtitle coverage. A failed seek, no viable match, a large window budget or no visually supported intro triggers full processing, which can take longer than Compare. OCR is optional and limited to the target windows on the fast path.
 
 ## Features
 

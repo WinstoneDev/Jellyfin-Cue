@@ -3,8 +3,8 @@ import os,sys,json,sqlite3,time,hashlib,uuid,contextlib
 from pathlib import Path
 for name in ('OPENBLAS_NUM_THREADS','MKL_NUM_THREADS','OMP_NUM_THREADS'):
     os.environ[name]='1'
-VERSION='0.14.0+'+hashlib.sha256(b''.join(Path(__file__).with_name(k+'.py').read_bytes() for k in ('engine','kernels'))).hexdigest()[:10]
-DEFAULT=dict(folders=[],exclude=[],start=0,end=24,refs=2,language='eng',profile='compare',ocr=False,days=30,mb=1024,ram=1536)
+VERSION='0.15.0+'+hashlib.sha256(b''.join(Path(__file__).with_name(k+'.py').read_bytes() for k in ('engine','kernels'))).hexdigest()[:10]
+DEFAULT=dict(folders=[],exclude=[],start=0,end=24,refs=2,language='eng',profile='fast',ocr=False,days=30,mb=1024,ram=1536)
 def hashkey(*a):
     return hashlib.sha256(json.dumps(a,sort_keys=True).encode()).hexdigest()
 def allowed(path):
@@ -250,7 +250,7 @@ def run(root,q):
                 return True
             if op=='settings':
                 c={k:q['settings'][k] for k in DEFAULT}
-                if not (all(type(v)==type(DEFAULT[k]) for k,v in c.items()) and 0<=c['start']<c['end']<=24 and 1<=c['refs']<=4 and c['profile'] in ('strict','compare','density')
+                if not (all(type(v)==type(DEFAULT[k]) for k,v in c.items()) and 0<=c['start']<c['end']<=24 and 1<=c['refs']<=4 and c['profile'] in ('fast','strict','compare','density')
                     and 1<=c['days']<=365 and 64<=c['mb']<=65536 and 256<=c['ram']<=32768 and
                     all(isinstance(c[k],type(v)) for k,v in DEFAULT.items())):raise ValueError()
                 db.execute('update config set paused=1')

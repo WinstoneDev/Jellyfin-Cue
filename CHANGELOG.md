@@ -1,3 +1,10 @@
+# Preview 0.15.0.0
+
+- Add Fast intro with full audio search, targeted video checks and automatic full-video fallback.
+- Merge windows padded by three seconds and separated by at most two seconds. Fall back above 12 windows, 180 seconds or 60% of any input.
+- Cache stream metadata, window descriptors and OCR results. Extract embedded text tracks together on full scans.
+- Show coverage, elapsed time and cache hits in the episode view. Keep manual approval mandatory.
+
 # Preview 0.14.0.0
 
 - Extract and compare audio before processing full-episode video.

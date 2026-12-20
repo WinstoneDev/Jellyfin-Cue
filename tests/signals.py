@@ -24,5 +24,8 @@ if '--ocr' in sys.argv:
         intervals=[(r['start'],r['end']) for r in rows[1:] if r['role']=='Outro']
         print(intervals)
         assert intervals==[(0,4),(6,10)]
+        targeted=[]
+        ocr(dict(path=str(path),series='Example show'),dict(v=np.eye(10),duration=10),targeted,spans=[(1,4),(7,10)])
+        assert [(r['start'],r['end']) for r in targeted if r['role']=='Outro']==[(1,4),(7,10)]
 print('Signals OK')
 

@@ -13,7 +13,7 @@ for(const o of $('#role').options){o.value=o.text;o.text=roleName(o.value)}
 let token='',rows=[],device=crypto.getRandomValues(new Uint32Array(4)).join('-');
 const base=new URL('../../',location.href);
 async function api(url,body){
- const headers={'Content-Type':'application/json','Authorization':'MediaBrowser Client="Cue Feedback", Device="Browser", DeviceId="'+device+'", Version="0.14.0"'+(token?', Token="'+token+'"':'')};
+ const headers={'Content-Type':'application/json','Authorization':'MediaBrowser Client="Cue Feedback", Device="Browser", DeviceId="'+device+'", Version="0.15.0"'+(token?', Token="'+token+'"':'')};
  const r=await fetch(new URL(url,base),{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,cache:'no-store'});
  if(!r.ok)throw Error();return r.status===204?{}:r.json()
 }

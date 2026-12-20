@@ -29,7 +29,7 @@
 #cuePreview #jobs{width:99%}
 #cuePreview #stats{background:linear-gradient(112deg,#28234b,#142537)}
 </style>
-<div class="wrap"><small>CUE &nbsp; / &nbsp; 0.14</small><h1>▶│ Cue</h1>
+<div class="wrap"><small>CUE &nbsp; / &nbsp; 0.15</small><h1>▶│ Cue</h1>
 <div class="box" id="stats" aria-live="polite"></div><output role="alert"></output>
 <h2 id="choose"></h2><div class="posters"></div>
 <select id="season"></select><select id="target"></select><div id="tools"></div>
@@ -63,6 +63,8 @@ function stats(status){
    const stages={
      audio:tr('Analyse audio','Audio analysis'),
      align:tr('Comparaison audio','Audio matching'),
+     windows:tr('Vérification vidéo ciblée','Targeted video check'),
+     fallback:tr('Repli vidéo intégrale','Full video fallback'),
      video:tr('Analyse vidéo','Video analysis'),
      detect:tr('Recherche des segments','Segment detection'),
      ocr:progress.backend==='text'?tr('Reconnaissance du texte','Text recognition'):tr('Images pour l’OCR','Frames for OCR')
@@ -108,10 +110,11 @@ async function load(op='list',q={},poll=false){
  let l=el('label',p,f),n=el('input',l);n.type='checkbox';n.checked=settings.folders.includes(f);n.onchange=()=>settings.folders=n.checked?[...settings.folders,f]:settings.folders.filter(x=>x!==f)}
  for(const [k,label] of Object.entries({exclude:tr('Exclure série, série:saison ou ID (virgules)','Exclude series, series:season or item ID (commas)'),start:tr('Heure début','Start hour'),end:tr('Heure fin','End hour'),refs:tr('Références','References'),language:tr('Langue','Language'),profile:tr('Profil','Profile'),days:tr('Cache (jours)','Cache (days)'),mb:'Cache MiB',ram:'RAM MiB',ocr:tr('Lire le texte à l’écran (OCR)','Read on-screen text (OCR)')})){
  let l=el('label',p,label),n=el(k==='profile'?'select':'input',l);
- if(k==='profile')for(const v of ['compare','strict','density'])n.add(new Option(name(v),v));
+ if(k==='profile')for(const v of ['fast','compare','strict','density'])n.add(new Option(v==='fast'?tr('Intro rapide','Fast intro'):name(v),v));
  if(k==='ocr'){n.type='checkbox';n.checked=settings[k]}else{n.value=settings[k];if(typeof settings[k]==='number'){n.type='number';n.style.width='100px'}}
  n.onchange=()=>settings[k]=k==='ocr'?n.checked:k==='exclude'?n.value.split(',').map(s=>s.trim()).filter(Boolean):n.type==='number'?+n.value:n.value
  }
+ el('p',p,tr('Intro rapide vérifie les passages repérés par le son. Si aucune intro n’est confirmée, Cue relit la vidéo complète. Pour rechercher systématiquement les récaps et crédits, choisis Comparaison.','Fast intro checks audio matches and falls back to full video if no opening is confirmed. Choose Compare for systematic recap and credit searches.'));
  btn(p,tr('Enregistrer et mettre en pause','Save and pause'),()=>load('settings',{settings}),'primary');render()
  }catch{msg(tr('Action impossible. Vérifie les bornes, les chevauchements et la connexion, puis actualise.','Check times, overlapping segments and connection, then refresh.'))}finally{busy=false}
 }
@@ -169,7 +172,7 @@ function detail(){
  try{
  hint.textContent=tr('Chargement…','Loading…');video.pause();
  let start=Math.max(0,Math.floor(t)-5);
- const res=await fetch(ApiClient.getUrl('CuePreview/clip/'+r.item,{source:r.source,start}),{headers:{Authorization:'MediaBrowser Client="Cue", Device="Web", DeviceId="'+ApiClient.deviceId()+'", Version="0.14.0", Token="'+ApiClient.accessToken()+'"'},signal:req.signal,redirect:'error'});
+ const res=await fetch(ApiClient.getUrl('CuePreview/clip/'+r.item,{source:r.source,start}),{headers:{Authorization:'MediaBrowser Client="Cue", Device="Web", DeviceId="'+ApiClient.deviceId()+'", Version="0.15.0", Token="'+ApiClient.accessToken()+'"'},signal:req.signal,redirect:'error'});
  if(!res.ok)throw Error();const blob=await res.blob();if(req.signal.aborted)return;
  if(url)URL.revokeObjectURL(url);offset=start;video.src=url=URL.createObjectURL(blob);
  video.onloadedmetadata=()=>{video.currentTime=t-start;video.play().catch(()=>{})};
@@ -178,6 +181,7 @@ function detail(){
  }
  rail.onclick=e=>seek(r.duration*(e.clientX-rail.getBoundingClientRect().left)/rail.clientWidth);
  for(const role in colors)el('span',p,'● '+name(role)+'   ').style.color=colors[role];
+ if(r.scan)el('p',p,(r.scan==='targeted'?tr('Intro ciblée · récaps et crédits non recherchés systématiquement','Targeted intro · limited recap and credit coverage'):r.fallback?tr('Repli sur la vidéo complète','Full video fallback'):tr('Vidéo complète','Full video'))+' · '+Math.round(r.elapsed)+' s · '+r.cacheHits+tr(' éléments en cache',' cache hits'));
  el('p',p,clock(r.duration)+' · '+r.language+' · '+(r.notes.includes('OCR off')?tr('OCR désactivé','OCR off'):tr('OCR activé','OCR on')));
  btn(p,tr('Lire le début','Play start'),()=>seek(0));
  btn(p,tr('+ Repère manuel','+ Manual segment'),()=>card({role:'Intro',start:0,end:Math.min(1,r.duration)},-1));
