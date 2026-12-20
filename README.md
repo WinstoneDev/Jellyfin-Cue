@@ -2,15 +2,15 @@
 
 <img src="assets/branding/banner.png" width="100%" alt="Cue. Episode segment review for Jellyfin">
 
-[![Preview](https://img.shields.io/badge/preview-0.12.0.0-694acc)](CHANGELOG.md)
+[![Preview](https://img.shields.io/badge/preview-0.14.0.0-694acc)](CHANGELOG.md)
 [![Tested](https://img.shields.io/badge/Jellyfin-12.4.0-138378)](docs/testing.md)
-[![Mode](https://img.shields.io/badge/mode-observation-383956)](#review-workflow)
+[![Mode](https://img.shields.io/badge/mode-manual%20approval-383956)](#review-workflow)
 
 [Installation](#installation) · [Review](#review-workflow) · [Research](#research) · [Testing](docs/testing.md)
 
 </div>
 
-Cue finds possible intros, recaps and credits. Viewers can report a bad detection or supply missing timestamps. Administrators decide what belongs on a private reviewed timeline. **This preview never creates a skip button or a Media Segment.**
+Cue finds possible intros, recaps and credits. Viewers can report a bad detection or supply missing timestamps. Administrators decide what belongs on a private reviewed timeline. **Only an explicit admin approval for the web player can show a button. No automatic seeks or Jellyfin Media Segments.**
 
 ## Features
 
@@ -33,11 +33,11 @@ Use a **separate test server**. Follow [the installation guide](docs/install.md)
 
 ## Configuration
 
-Select libraries in Cue Preview, set local hours, language code and reference count, then save. OCR requires separate dependencies. The background service inventories at startup and every 30 minutes. Use Refresh to see updates.
+Select libraries in Cue Preview, set local hours, language code and reference count, then save. OCR requires separate dependencies. The background service inventories at startup and every 30 minutes. Saving pauses the queue. Pick a poster, season or episode, check the selection count and press Start analysis. Progress refreshes every ten seconds. Comparison episodes may be decoded as references.
 
 ## Review workflow
 
-Open the episode in Jellyfin to check the exact cut. Edit the role and times, accept privately, reject or undo. Share the viewer feedback page from the dashboard. Viewers use Jellyfin Quick Connect, choose an episode, rate a prediction or enter a missing interval. Observations never change playback. Multiple reports are evidence for review, never automatic votes for publication.
+Open the episode in Jellyfin to check the exact cut. Edit the role and times, accept privately, reject or undo. Share the viewer feedback page from the dashboard. Viewers use Jellyfin Quick Connect, choose an episode, rate a prediction or enter a missing interval. Check a 30-second clip on the timeline. Use Here to set a boundary. Approve and show button publishes the reviewed interval to authorized web viewers. Remove or undo to withdraw it. Private approvals stay private. Multiple reports are evidence for review, never automatic votes for publication.
 
 ## Compatibility
 
@@ -53,7 +53,7 @@ If the worker is unavailable, check service environment variables, permissions a
 
 ## Roadmap
 
-Test multiple cuts and languages on isolated Linux installations. Improve narrative classification. Investigate provider ownership and withdrawal before considering playback integration.
+Test multiple cuts and languages on isolated Linux installations. Improve narrative classification. Evaluate other clients and playback queue edge cases.
 
 ## Contributing
 

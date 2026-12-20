@@ -22,7 +22,7 @@ public sealed class Plugin(IApplicationPaths paths, IXmlSerializer xml)
     : BasePlugin<BasePluginConfiguration>(paths,xml), IHasWebPages {
     public override string Name => "Cue Preview";
     public override Guid Id => new("159afcb2-4564-4a21-98e9-9de7a299bea2");
-    public override string Description => "Private episode review. No playback actions.";
+    public override string Description => "Episode review and manually approved web player buttons.";
     public IEnumerable<PluginPageInfo> GetPages(){
         yield return new(){Name="CuePreview",EmbeddedResourcePath="CuePreview.admin.html"};
     }
@@ -119,8 +119,9 @@ public sealed class Scan(QueueService queue):IScheduledTask {
 public sealed class AdminController(QueueService queue):ControllerBase {
     [HttpPost("admin")]
     public async Task<IActionResult> Action([FromBody] JsonElement body,CancellationToken token){
-        if(!body.TryGetProperty("op",out var verb) || verb.GetString() is not ("study" or "list" or "scan" or "settings" or "pause" or "resume" or "cancel" or "review" or "retry"))return BadRequest();
+        if(!body.TryGetProperty("op",out var verb) || verb.GetString() is not ("launch" or "study" or "list" or "scan" or "settings" or "pause" or "resume" or "cancel" or "review" or "retry"))return BadRequest();
         try{
+            if(verb.GetString()=="launch"){await queue.Call(new{op="pause"},token);queue.StopJob();}
             if(verb.GetString()=="scan")await queue.Inventory(token);
             var result=await queue.Call(body,token);
             if(verb.GetString() is "pause" or "cancel" or "settings")queue.StopJob();
@@ -129,4 +130,3 @@ public sealed class AdminController(QueueService queue):ControllerBase {
         }catch(Exception){return StatusCode(503,"Cue worker unavailable. Check Python, worker and data permissions.");}
     }
 }
-

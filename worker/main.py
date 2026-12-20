@@ -3,7 +3,7 @@ import os,sys,json,sqlite3,time,hashlib,uuid,contextlib
 from pathlib import Path
 for name in ('OPENBLAS_NUM_THREADS','MKL_NUM_THREADS','OMP_NUM_THREADS'):
     os.environ[name]='1'
-VERSION='0.12.0-preview1+'+hashlib.sha256(b''.join(Path(__file__).with_name(k+'.py').read_bytes() for k in ('engine','kernels'))).hexdigest()[:10]
+VERSION='0.14.0+'+hashlib.sha256(b''.join(Path(__file__).with_name(k+'.py').read_bytes() for k in ('engine','kernels'))).hexdigest()[:10]
 DEFAULT=dict(folders=[],exclude=[],start=0,end=24,refs=2,language='eng',profile='compare',ocr=False,days=30,mb=1024,ram=1536)
 def hashkey(*a):
     return hashlib.sha256(json.dumps(a,sort_keys=True).encode()).hexdigest()
@@ -36,6 +36,7 @@ def connect(root):
         revision integer default 0,lease text default '',refs text default '[]');
     create table if not exists reviews(id text,stamp text,revision integer,decision text,created real);
     create table if not exists feedback(id text,stamp text,actor text,slot text,entry text,created real,primary key(id,stamp,actor,slot));
+    create table if not exists scope(id text primary key);
     pragma user_version=2;""")
     with db:
         db.execute('insert or ignore into config values(1,?,0)',(json.dumps(DEFAULT),))
@@ -59,7 +60,13 @@ def inventory(db,c,rows):
         refs=[]
         for j in sorted(others,key=lambda j:(abs((ready[j][0]['number'] or 0)-(m['number'] or 0)),j)):
             if len(refs)<c['refs'] and all(ready[k][0]['item']!=ready[j][0]['item'] for k in refs):refs.append(j)
-        key=hashkey(VERSION,s,m,[(j,ready[j][1]) for j in refs],c['language'],c['profile'],c['ocr'])
+        inputs=(s,m,[(j,ready[j][1]) for j in refs],c['language'],c['profile'],c['ocr'])
+        key=hashkey(VERSION,*inputs)
+        old=db.execute('select key from jobs where id=?',(i,)).fetchone()
+        # The 0.13 release used the same detection rules. Keep its reviews and
+        # cached results attached to the original input signature.
+        if old and old['key']==hashkey('0.13.0+e0e5fc9b4b',*inputs):
+            key=old['key']
         db.execute("""insert into jobs(id,media,stamp,key,state,refs) values(?,?,?,?,'waiting',?)
           on conflict(id) do update set media=excluded.media,stamp=excluded.stamp,key=excluded.key,
           state='waiting',attempts=0,deadline=0,error='',result='{}',revision=revision+1,lease='',refs=excluded.refs
@@ -101,6 +108,9 @@ def review(db,q):
         prev=next((x for x in active_reviews(db,r) if x['slot']==entry['slot']),None)
         if not prev:raise ValueError()
         entry['reverts']=prev['revision']
+    if action=='accept' and q.get('publish') is True:
+        if any(v.get('publish') and v['slot']!=entry['slot'] and a<v['end'] and v['start']<b for v in active_reviews(db,r)):raise ValueError()
+        entry['publish']=True
     entry['analysis']=r['key']
     db.execute('insert into reviews values(?,?,?,?,?)',(r['id'],r['stamp'],r['revision']+1,json.dumps(entry),time.time()))
     db.execute('update jobs set revision=revision+1 where id=?',(r['id'],))
@@ -129,7 +139,7 @@ def tick(db,root):
             c=json.loads(cfg)
             db.execute("update jobs set state='waiting',lease='' where state='running'")
             if paused or not c['start']<=time.localtime().tm_hour<c['end']:return 'Paused'
-            r=db.execute("select * from jobs where state in ('waiting','backoff') and deadline<=? order by attempts,rowid limit 1",(time.time(),)).fetchone()
+            r=db.execute("select * from jobs where state in ('waiting','backoff') and deadline<=? and (not exists(select 1 from scope) or id in (select id from scope)) order by attempts,rowid limit 1",(time.time(),)).fetchone()
             if not r:return 'Idle'
             lease=uuid.uuid4().hex
             db.execute("update jobs set state='running',lease=?,attempts=attempts+1 where id=?",(lease,r['id']))
@@ -155,7 +165,26 @@ def tick(db,root):
             def check():
                 if any(stamp(m)!=t['stamp'] for m,t in zip(media,rows)):raise ValueError()
             check()
-            result=analyse(root,c,media,[t['stamp'] for t in rows])
+            temp_progress=root/'progress.tmp'
+            current_progress=root/'progress.json'
+            last_stage=None
+            last_update=0
+            def report(stage,step,stages,index,fraction,eta,backend):
+                nonlocal last_stage,last_update
+                now=time.monotonic()
+                phase=(step,backend)
+                if phase==last_stage and fraction!=1 and now-last_update<1:
+                    return
+                last_stage,last_update=phase,now
+                data=dict(lease=lease,stage=stage,step=step,stages=stages,
+                    index=index,fraction=fraction,eta=eta,backend=backend)
+                try:
+                    temp_progress.write_text(json.dumps(data,allow_nan=False),encoding='utf8')
+                    temp_progress.replace(current_progress)
+                except OSError:
+                    # Telemetry must not cancel an analysis.
+                    pass
+            result=analyse(root,c,media,[t['stamp'] for t in rows],report)
             check()
             with db:db.execute("update jobs set state='done',error='',result=?,revision=revision+1,lease='' where lease=?",
                 (json.dumps(result,allow_nan=False),lease))
@@ -173,6 +202,26 @@ def run(root,q):
             db.execute('begin immediate')
             c,paused=db.execute('select settings,paused from config').fetchone()
             c=json.loads(c)
+            if op=='marks':
+                found=[]
+                for row in db.execute("select * from jobs where state='done'"):
+                    m=json.loads(row['media'])
+                    if m['item']==q['item']:found.append((row,m))
+                if len(found)!=1:return []
+                row,m=found[0]
+                if stamp(m)!=row['stamp']:return []
+                return [dict(kind=v['role'],start=v['start'],end=v['end']) for v in active_reviews(db,row)
+                        if v['action']=='accept' and v.get('publish') is True]
+            if op=='launch':
+                ids=q['ids']
+                if not isinstance(ids,list) or not ids:raise ValueError()
+                db.execute('delete from scope')
+                for i in set(ids):
+                    if not db.execute("select 1 from jobs where id=? and state in ('waiting','done','failed','backoff','cancelled')",(i,)).fetchone():raise ValueError()
+                    db.execute('insert into scope values(?)',(i,))
+                db.execute("update jobs set state='waiting',attempts=0,error='',deadline=0,lease='' where id in (select id from scope) and (state!='done' or ?)",(int(q.get('redo') is True),))
+                db.execute('update config set paused=0')
+                paused=0
             if op=='feedback':
                 r=db.execute("select * from jobs where id=? and state='done'",(q['id'],)).fetchone()
                 if not r or json.loads(r['media'])['item']!=q['item'] or r['revision']!=q['revision']:raise ValueError()
@@ -204,6 +253,8 @@ def run(root,q):
                 if not (all(type(v)==type(DEFAULT[k]) for k,v in c.items()) and 0<=c['start']<c['end']<=24 and 1<=c['refs']<=4 and c['profile'] in ('strict','compare','density')
                     and 1<=c['days']<=365 and 64<=c['mb']<=65536 and 256<=c['ram']<=32768 and
                     all(isinstance(c[k],type(v)) for k,v in DEFAULT.items())):raise ValueError()
+                db.execute('update config set paused=1')
+                paused=1
                 db.execute('update config set settings=?',(json.dumps(c),))
                 db.execute("update jobs set state='excluded',lease='',key=NULL where state in ('running','waiting','backoff')")
             if op in ('pause','resume','cancel'):
@@ -213,6 +264,12 @@ def run(root,q):
             if op=='review':review(db,q)
             if op=='retry':db.execute("update jobs set state='waiting',attempts=0,deadline=0 where id=? and state in ('done','cancelled','failed','backoff')",(q['id'],))
             out=[];salt=uuid.uuid4().hex
+            progress={}
+            if op=='list':
+                try:
+                    progress=json.loads((root/'progress.json').read_text(encoding='utf8'))
+                except (OSError,ValueError):
+                    pass
             for r in db.execute('select * from jobs order by rowid'):
                 m=json.loads(r['media'])
                 if op=='study':
@@ -234,12 +291,10 @@ def run(root,q):
                 hist=[dict(json.loads(t[0]),revision=t[1],date=t[2],current=t[3]==r['stamp'] and json.loads(t[0])['analysis']==r['key'] and r['state']=='done')
                     for t in db.execute('select decision,revision,created,stamp from reviews where id=? order by revision',(r['id'],))]
                 out.append({**{k:r[k] for k in ('id','state','attempts','error','revision')},
-                    **{k:m[k] for k in ('item','folder','series','season','number','title')},'history':hist,'curated':curated(db,r,json.loads(r['result'])),'active':active_reviews(db,r) if r['state']=='done' else [],'feedback':votes,**json.loads(r['result'])})
+                    **{k:m[k] for k in ('item','folder','series','season','number','title','group','source')},'history':hist,'curated':curated(db,r,json.loads(r['result'])),'active':active_reviews(db,r) if r['state']=='done' else [],'feedback':votes,**json.loads(r['result']),
+                    'progress':{k:v for k,v in progress.items() if k!='lease'} if r['state']=='running' and progress.get('lease')==r['lease'] else None})
             if op in ("visible","study"):return out
-            return dict(version=VERSION,jobs=out,settings=c,paused=bool(paused))
+            return dict(scope=[t[0] for t in db.execute('select id from scope')],version=VERSION,jobs=out,settings=c,paused=bool(paused))
 if __name__=='__main__':
     try:print(json.dumps(run(Path(sys.argv[1]),json.load(sys.stdin)),allow_nan=False))
     except (ValueError,TypeError,KeyError,OSError,IndexError):print('{"error":"Conflict or invalid input. Refresh and retry."}')
-
-
-

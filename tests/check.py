@@ -19,8 +19,11 @@ if __name__=='__main__':
         rows.append(dict(folder='Lab',series='Orbit',title='Test',group='g',item=str(i),source=str(i),path=str(path),season=1,number=i))
         send('inventory',rows=rows)
         assert first()['state']=='waiting'
+        if i==1:assert send('tick')=='Paused'
+        send('launch',ids=[first()['id']])
         assert send('tick')=='Ready',first()
         if i==1:assert 'Singleton' in first()['notes']
+    assert send('tick')=='Idle' and send('list')['jobs'][1]['state']=='waiting'
     r=first()
     assert all(v["role"]=="Unknown" for v in r["candidates"])
     assert r['cacheHits'] and r['candidates'] and offer() is None
@@ -32,6 +35,14 @@ if __name__=='__main__':
     assert len(send('study'))==1 and 'actor' not in send('study')[0]
     assert not send('visible',allowed=[])
     send('review',**q)
+    assert not send('marks',item='1')
+    send('review',**dict(q,publish=True,revision=first()['revision']))
+    assert send('marks',item='1')==[dict(kind='Intro',start=1,end=25)]
+    try:send('review',**dict(q,index=-1,publish=True,revision=first()['revision']))
+    except ValueError:pass
+    else:raise AssertionError()
+    send('review',**dict(q,action='undo',revision=first()['revision']))
+    assert not send('marks',item='1')
     try:send('review',**q)
     except ValueError:pass
     else:raise AssertionError()
@@ -49,7 +60,7 @@ if __name__=='__main__':
     db.close()
     send('pause')
     assert send('tick')=='Paused'
-    send('resume')
+    send('launch',ids=[send('list')['jobs'][1]['id']])
     assert send('tick')=='Ready'
     assert send('tick')=='Idle'
     generate(Path(rows[0]['path']),31)
@@ -58,4 +69,3 @@ if __name__=='__main__':
     send('inventory',rows=[])
     assert first()['state']=='offline' and first()['history']
     print('PASS')
-

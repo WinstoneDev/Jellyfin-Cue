@@ -8,10 +8,12 @@
 <label><input style="width:auto" type="checkbox" id="research"> <span id="consent"></span></label><button id="send"></button><button id="exit"></button></main>
 <script>
 const $=s=>document.querySelector(s),fr=navigator.language.startsWith('fr'),tr=(x,y)=>fr?x:y;
+const roleName=v=>fr?({Intro:'Introduction',Outro:'Générique de fin',Recap:'Récapitulatif',Unknown:'À identifier'}[v]||v):v;
+for(const o of $('#role').options){o.value=o.text;o.text=roleName(o.value)}
 let token='',rows=[],device=crypto.getRandomValues(new Uint32Array(4)).join('-');
 const base=new URL('../../',location.href);
 async function api(url,body){
- const headers={'Content-Type':'application/json','Authorization':'MediaBrowser Client="Cue Feedback", Device="Browser", DeviceId="'+device+'", Version="0.12.0"'+(token?', Token="'+token+'"':'')};
+ const headers={'Content-Type':'application/json','Authorization':'MediaBrowser Client="Cue Feedback", Device="Browser", DeviceId="'+device+'", Version="0.14.0"'+(token?', Token="'+token+'"':'')};
  const r=await fetch(new URL(url,base),{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,cache:'no-store'});
  if(!r.ok)throw Error();return r.status===204?{}:r.json()
 }
@@ -26,14 +28,14 @@ function edit(){
  $('#role').value=c?.role||'Intro';$('#a').value=c?clock(c.start):'';$('#b').value=c?clock(c.end):'';
 }
 function select(){
- list('#candidate',[...(current()?.candidates||[]).map((c,i)=>[i,c.role+' · '+clock(c.start)+' – '+clock(c.end)]),[-1,tr('+ Ajouter un repère','+ Add segment')] ]); edit()
+ list('#candidate',[...(current()?.candidates||[]).map((c,i)=>[i,roleName(c.role)+' · '+clock(c.start)+' – '+clock(c.end)]),[-1,tr('+ Ajouter un repère','+ Add segment')] ]); edit()
 }
 function render(){
  list('#ep',rows.map((r,i)=>[i,r.series+' · S'+r.season+' E'+r.number+' · '+r.title+' · '+clock(r.duration)+' / '+r.id.slice(0,6)]).filter(x=>x[1].toLowerCase().includes($('#search').value.toLowerCase())));
  $('#send').disabled=!$('#ep').options.length;select()
 }
 $('#ep').onchange=select;$('#candidate').onchange=edit;$('#search').oninput=render;
-$('#consent').textContent=tr('Inclure cet avis dans les �tudes priv�es de Cue (horaires et type, sans mon compte).','Include this feedback in private Cue research (times and type without my account).');$('#search').placeholder=tr('Rechercher une série','Find a show');
+$('#consent').textContent=tr('Inclure cet avis dans les études privées de Cue (horaires et type, sans mon compte).','Include this feedback in private Cue research (times and type without my account).');$('#search').placeholder=tr('Rechercher une série','Find a show');
 $('#l1').textContent=tr('Début','Start');$('#l2').textContent=tr('Fin','End');$('#send').textContent=tr('Envoyer au responsable du serveur','Send to server admin');$('#exit').textContent=tr('Déconnexion','Sign out');
 for(let id of ['a','b','role'])$('#'+id).oninput=()=>{if(+$('#candidate').value>=0)$('#rating').value='adjust'};
 $('#login').onclick=async()=>{

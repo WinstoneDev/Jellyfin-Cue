@@ -1,4 +1,4 @@
-import os,json,time,subprocess,re,shutil
+import os,json,time,subprocess,re,tempfile
 from pathlib import Path
 import numpy as np
 import psutil
@@ -8,33 +8,114 @@ from kernels import sound,unit,runs,block,segment
 def offer(*args):return None
 def execute(cmd):
     return subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=2400,check=True).stdout
-def read(m,c):
-    file=str(allowed(m['path']))
-    probe=execute([os.getenv('CUE_PROBE','ffprobe'),'-v','error','-protocol_whitelist','file,pipe',
-        '-show_streams','-show_format','-of','json',file])
-    info=json.loads(probe)
-    duration=float(info['format']['duration'])
-    if not 0<duration<=21600:raise ValueError()
-    streams=info['streams']
-    tracks=[s for s in streams if s['codec_type']=='audio']
+def probe(m):
+    file = str(allowed(m['path']))
+    raw = execute([os.getenv('CUE_PROBE','ffprobe'),'-v','error',
+        '-protocol_whitelist','file,pipe','-show_streams','-show_format','-of','json',file])
+    info = json.loads(raw)
+    duration = float(info['format']['duration'])
+    if not 0 < duration <= 21600:
+        raise ValueError('Invalid duration')
+    return file, info, duration
+
+def ffmpeg(file, *args, acceleration=()):
+    return [os.getenv('CUE_FFMPEG','ffmpeg'),'-nostdin','-v','error','-xerror',
+        '-threads','1','-filter_threads','1','-protocol_whitelist','file,pipe',
+        *acceleration,'-i',file,*args,'pipe:1']
+
+def decode(cmd, duration, report, destination=None):
+    # FFmpeg writes progress independently from the binary payload on stdout.
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work)/'progress'
+        with path.open('wb') as stderr, path.open('rb') as reader:
+            args = [cmd[0], '-progress', 'pipe:2', *cmd[1:]]
+            with subprocess.Popen(args,stdout=destination or subprocess.PIPE,stderr=stderr) as proc:
+                started = time.monotonic()
+                tail = b''
+                try:
+                    while True:
+                        try:
+                            data, _ = proc.communicate(timeout=2)
+                            break
+                        except subprocess.TimeoutExpired:
+                            elapsed = time.monotonic() - started
+                            if elapsed >= 2400:
+                                raise
+                            tail = (tail + reader.read())[-8192:]
+                            times = re.findall(rb'(?m)^out_time_us=(\d+)\r?$',tail)
+                            if times:
+                                position = min(duration,int(times[-1])/1_000_000)
+                                eta = elapsed*(duration-position)/position if elapsed>=8 and position>=1 else None
+                                report(min(.99,position/duration),eta)
+                    if proc.returncode:
+                        raise subprocess.CalledProcessError(proc.returncode,cmd)
+                    report(1)
+                    return data
+                except BaseException:
+                    proc.kill()
+                    proc.communicate()
+                    raise
+
+def video_command(file, width, height, surface=None, device=None):
+    acceleration = ()
+    filters = f'fps=1:start_time=0,scale={width}:{height}'
+    if device:
+        acceleration = ('-hwaccel','vaapi','-hwaccel_device',str(device),'-hwaccel_output_format','vaapi')
+        filters = f'fps=1:start_time=0,hwdownload,format={surface},scale={width}:{height}'
+    return ffmpeg(file,'-map','0:V:0','-vf',filters,'-pix_fmt','gray','-f','rawvideo',
+                  acceleration=acceleration)
+
+def video_frames(meta, width, height, report, destination=None):
+    file,info,duration = meta
+    stream = next(s for s in info['streams'] if s['codec_type']=='video'
+                  and not s.get('disposition',{}).get('attached_pic'))
+    surface = {'yuv420p':'nv12','yuvj420p':'nv12','yuv420p10le':'p010le'}.get(stream.get('pix_fmt'))
+    devices = sorted(Path('/dev/dri').glob('renderD*')) if surface and os.name=='posix' else []
+    for device in [*devices,None]:
+        backend = 'vaapi' if device else 'cpu'
+        report(0,None,backend)
+        try:
+            if destination is not None:
+                destination.seek(0)
+                destination.truncate()
+            raw = decode(video_command(file,width,height,surface,device),duration,
+                         lambda fraction,eta=None:report(fraction,eta,backend),destination)
+            if destination is not None:
+                count,remainder=divmod(destination.seek(0,os.SEEK_END),width*height)
+                if remainder or abs(count-duration)>3:
+                    raise ValueError('Incomplete video')
+                return count,backend
+            frames = np.frombuffer(raw,'u1').reshape(-1,height,width)
+            if abs(len(frames)-duration)>3:
+                raise ValueError('Incomplete video')
+            return frames,backend
+        except (subprocess.SubprocessError,ValueError):
+            if device is None:
+                raise
+
+def read_audio(meta,c,report):
+    file,info,duration = meta
+    tracks=[s for s in info['streams'] if s['codec_type']=='audio']
     lang=lambda s:s.get('tags',{}).get('language','und')
     track=next((s for s in tracks if lang(s)==c['language']),tracks[0])
-    def ff(*args):
-        return execute([os.getenv('CUE_FFMPEG','ffmpeg'),'-nostdin','-v','error','-xerror','-threads','1',
-            '-filter_threads','1','-protocol_whitelist','file,pipe','-i',file,*args,'pipe:1'])
-    audio=ff('-map','0:'+str(track['index']),'-af','aresample=4000:async=1:first_pts=0','-ac','1','-f','f32le')
+    audio=decode(ffmpeg(file,'-map','0:'+str(track['index']),'-af',
+        'aresample=4000:async=1:first_pts=0','-ac','1','-f','f32le'),duration,report)
     x=np.frombuffer(audio,'<f4')
     a=np.vstack([sound(x[i:i+400000]) for i in range(0,len(x),400000)])
-    if abs(len(a)/10-duration)>3:raise ValueError()
-    del audio,x
-    frames=np.frombuffer(ff('-map','0:V:0','-vf','fps=1:start_time=0,scale=96:64','-pix_fmt','gray','-f','rawvideo'),'u1').reshape(-1,64,96)
-    if abs(len(frames)-duration)>3:raise ValueError()
+    if abs(len(a)/10-duration)>3:
+        raise ValueError('Incomplete audio')
+    return dict(a=a,duration=duration,language=lang(track),track=track['index'],
+        origin=float(info['format'].get('start_time',0)),timebase=track['time_base'])
+
+def read_visual(meta,report):
+    file,info,_ = meta
+    frames,backend = video_frames(meta,96,64,report)
     v=frames.reshape(len(frames),8,8,12,8).mean((2,4)).reshape(len(frames),96)
     v=unit(v-v.mean(1,keepdims=True))
     text=[]
-    for s in streams:
+    for s in info['streams']:
         if s['codec_name'] not in ('subrip','ass','webvtt','mov_text'):continue
-        raw=ff('-map','0:'+str(s['index']),'-f','srt').decode('utf8','replace')
+        raw=execute(ffmpeg(file,'-map','0:'+str(s['index']),'-f','srt')).decode('utf8','replace')
         for part in re.split(r'\r?\n\r?\n',raw):
             if re.search(r'\b(previously on|précédemment|dans les épisodes précédents|anteriormente en|bisher bei|zuvor bei)\b',part,re.I):
                 t=re.findall(r'(\d+):(\d+):(\d+),(\d+)',part)
@@ -42,13 +123,16 @@ def read(m,c):
     # Motion-independent text-like strokes are only a proposal for OCR.
     edges=(np.abs(np.diff(frames.astype('i2'),axis=2))>45).sum(2)
     cards=((edges>=5).sum(1)>=3)&((frames<65).mean((1,2))>.55)
-    return dict(a=a,v=v,cards=cards,text=np.array(text),duration=duration,language=lang(track),track=track['index'],
-        origin=float(info['format'].get('start_time',0)),timebase=track['time_base'])
+    return dict(v=v,cards=cards,text=np.array(text),decoder=backend)
 
-def align(x,y):
+def align(x,y,report=lambda *args:None):
     if min(len(x),len(y))<200:return []
     seeds=[]
-    for score,q,d in block(x,y,B=64):
+    started=time.monotonic()
+    def update(fraction):
+        elapsed=time.monotonic()-started
+        report(fraction,elapsed*(1-fraction)/fraction if elapsed>=8 else None)
+    for score,q,d in block(x,y,B=64,progress=update):
         if score<.85 or len(seeds)>=48:break
         if all(abs(q-z[1])>=200 for z in seeds):seeds.append([score,q,d])
     return seeds
@@ -99,7 +183,7 @@ def detect(x,refs,c):
                         add('Unknown',i+l,i+h,'Short visual repeat',ref)
     return out,anchors
 
-def ocr(m,x,out):
+def ocr(m,x,out,meta=None,report=lambda *args:None):
     from rapidocr_onnxruntime import RapidOCR
     reader=RapidOCR()
     times=set(range(0,len(x['v']),5))
@@ -107,21 +191,23 @@ def ocr(m,x,out):
         times.update(range(max(0,int(row['start'])-2),min(len(x['v']),int(row['end'])+3)))
     name=re.sub(r'\W','',m['series'].casefold())
     mask=np.zeros((3,len(x['v'])),bool)
-    cmd=[os.getenv('CUE_FFMPEG','ffmpeg'),'-nostdin','-v','error','-threads','1','-protocol_whitelist','file,pipe','-i',str(allowed(m['path'])),
-        '-map','0:V:0','-vf','fps=1:start_time=0,scale=384:216','-pix_fmt','gray','-f','rawvideo','pipe:1']
-    with subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as p:
-        try:
-            for t in range(len(x['v'])):
-                frame=p.stdout.read(384*216)
-                if t not in times:continue
-                lines=reader(np.frombuffer(frame,'u1').reshape(216,384))[0] or []
-                s=' '.join(r[1] for r in lines).casefold()
-                mask[0,t]=len(name)>=4 and name in re.sub(r'\W','',s)
-                mask[1,t]=len(lines)>=2 and bool(re.search('producer|directed by|casting|copyright|production|réalisation|costume',s))
-                mask[2,t]=bool(re.search('previously on|précédemment|anteriormente en|zuvor bei',s))
-        finally:
-            p.stdout.close()
-            if p.wait(timeout=30):raise ValueError()
+    with tempfile.TemporaryFile() as frames:
+        count,_ = video_frames(meta or probe(m),384,216,report,frames)
+        started = time.monotonic()
+        positions = sorted(t for t in times if t<count)
+        report(0,None,'text')
+        for index,t in enumerate(positions,1):
+            frames.seek(t*384*216)
+            frame=np.frombuffer(frames.read(384*216),'u1').reshape(216,384)
+            lines=reader(frame)[0] or []
+            s=' '.join(r[1] for r in lines).casefold()
+            mask[0,t]=len(name)>=4 and name in re.sub(r'\W','',s)
+            mask[1,t]=len(lines)>=2 and bool(re.search('producer|directed by|casting|copyright|production|réalisation|costume',s))
+            mask[2,t]=bool(re.search('previously on|précédemment|anteriormente en|zuvor bei',s))
+            if index%5==0 or index==len(positions):
+                fraction=index/len(positions)
+                elapsed=time.monotonic()-started
+                report(fraction,elapsed*(1-fraction)/fraction if elapsed>=8 else None,'text')
     for i,role in enumerate(['Unknown','Outro','Recap']):
         for a,b in runs(mask[i]):
             if b>float(x['duration']) or (i==1 and b-a<2):continue
@@ -132,31 +218,73 @@ def ocr(m,x,out):
             out.append(dict(role=role,start=a,end=b,K=None,O=None,V=[a,b] if not i else None,
                 evidence=['OCR title only','OCR credit terms + lines','OCR recap phrase only'][i],ref=None,uncertainty='Unverified'))
 
-def analyse(root,c,media,stamps):
-    cache=root/'features';cache.mkdir(exist_ok=True)
-    before=time.monotonic();cpu=time.process_time()
+def analyse(root,c,media,stamps,progress=lambda *args:None):
+    cache=root/'features'
+    cache.mkdir(exist_ok=True)
+    before=time.monotonic()
+    cpu=time.process_time()
     keys=[hashkey(VERSION,s,c['language']) for s in stamps]
-    hits=0;rows=[]
-    for k,m in zip(keys,media):
-        p=cache/(k+'.npz')
+    count=len(media)
+    stages=3*count+int(bool(c['ocr']))
+    step=0
+    hits=0
+
+    def phase(stage,index=None):
+        nonlocal step
+        step+=1
+        def report(fraction=None,eta=None,backend=None):
+            progress(stage,step,stages,index,fraction,eta,backend)
+        report()
+        return report
+
+    def features(key,kind,generate):
+        nonlocal hits
+        path=cache/f'{key}.{kind}.npz'
+        if path.exists():
+            hits+=1
+            with np.load(path,allow_pickle=False) as data:
+                return dict(data)
+        result=generate()
+        tmp=path.with_suffix('.tmp.npz')
+        np.savez(tmp,**result)
+        tmp.replace(path)
+        return result
+
+    decode_elapsed=0
+    metadata=[]
+    rows=[]
+    for i,(key,m) in enumerate(zip(keys,media)):
+        started=time.monotonic()
+        report=phase('audio',i)
+        meta=probe(m)
+        metadata.append(meta)
+        rows.append(features(key,'audio',lambda:read_audio(meta,c,report)))
+        decode_elapsed+=time.monotonic()-started
+
+    x=rows[0]
+    refs=[]
+    for j,y in enumerate(rows[1:],1):
+        report=phase('align',j)
+        p=cache/(hashkey(keys[0],keys[j])+'.json')
         if p.exists():
-            with np.load(p,allow_pickle=False) as z:rows.append(dict(z))
+            seeds=json.loads(p.read_text())
             hits+=1
         else:
-            rows.append(read(m,c))
-            tmp=p.with_suffix('.tmp.npz')
-            np.savez(tmp,**rows[-1]);tmp.replace(p)
-    decode=time.monotonic()-before
-    x=rows[0];refs=[]
-    for j,y in enumerate(rows[1:],1):
-        p=cache/(hashkey(keys[0],keys[j])+'.json')
-        if p.exists():seeds=json.loads(p.read_text());hits+=1
-        else:
-            seeds=align(x['a'],y['a'])
-            tmp=p.with_suffix('.tmp');tmp.write_text(json.dumps(seeds));tmp.replace(p)
+            seeds=align(x['a'],y['a'],report)
+            tmp=p.with_suffix('.tmp')
+            tmp.write_text(json.dumps(seeds))
+            tmp.replace(p)
         refs.append((media[j]['item'],y,seeds,(media[j]['number'] or 0)<(media[0]['number'] or 0)))
+
+    for i,(key,meta,row) in enumerate(zip(keys,metadata,rows)):
+        started=time.monotonic()
+        report=phase('video',i)
+        row.update(features(key,'video',lambda:read_visual(meta,report)))
+        decode_elapsed+=time.monotonic()-started
+    phase('detect')
     out,anchors=detect(x,refs,c)
-    if c['ocr']:ocr(media[0],x,out)
+    if c['ocr']:
+        ocr(media[0],x,out,metadata[0],phase('ocr',0))
     unique=[]
     for r in out:
         if any((r['role'],r['start'],r['end'],r['evidence'])==(s['role'],s['start'],s['end'],s['evidence']) for s in unique):continue
@@ -168,7 +296,7 @@ def analyse(root,c,media,stamps):
         total+=p.stat().st_size
         if total>c['mb']*1048576 or time.time()-p.stat().st_mtime>86400*c['days']:p.unlink()
     return dict(duration=float(x['duration']),origin=float(x['origin']),timebase=str(x['timebase']),track=int(x['track']),
-        language=str(x['language']),version=VERSION,anchors=anchors,candidates=unique,cacheHits=hits,decode=decode,
+        language=str(x['language']),version=VERSION,anchors=anchors,candidates=unique,cacheHits=hits,decode=decode_elapsed,decoders=[str(row["decoder"]) for row in rows],
         elapsed=time.monotonic()-before,cpu=time.process_time()-cpu,rss=psutil.Process().memory_info().rss,
         notes=([] if refs else ['Singleton'])+([] if c['ocr'] else ['OCR off'])+([] if out else ['No evidence']))
 

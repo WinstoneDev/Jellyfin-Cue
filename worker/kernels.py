@@ -7,7 +7,7 @@ def sound(x):
  return unit(z-z.mean(1,keepdims=True))
 def runs(mask):
  return np.flatnonzero(np.diff(np.r_[False,mask,False])).reshape(-1,2).tolist()
-def block(x,y,w=200,B=256):
+def block(x,y,w=200,B=256,progress=None):
  # skewed cumulative sums. Column c denotes local lag c-H.
  m=len(y); out=[]
  for i in range(0,len(x)-w+1,B):
@@ -22,6 +22,7 @@ def block(x,y,w=200,B=256):
   scores=v-z
   j=scores.argmax(1)
   out.extend((float(scores[t,r]/w),i+t,int(r)-i-t) for t,r in enumerate(j))
+  if progress is not None:progress(min(i+B,len(x)-w+1)/(len(x)-w+1))
  return sorted(out,key=lambda a:(-a[0],a[1],a[2]))
 def fill(x,g):
  y=x.copy()

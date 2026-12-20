@@ -11,11 +11,31 @@
 #cuePreview output{display:block;color:#ffca8a}#cuePreview label{display:inline-block;margin:5px}
 #cuePreview pre{white-space:pre-wrap;overflow-wrap:anywhere}
 </style>
-<div class="wrap"><small>CUE &nbsp; / &nbsp; PREVIEW 0.12</small><h1>▶│ Cue</h1>
-<p id="safety"></p><output></output><div id="tools"></div><div class="box" id="stats"></div>
-<details class="box"><summary id="cfg"></summary><div id="options"></div></details>
+<style>
+#cuePreview .posters{display:flex;gap:12px;overflow:auto;padding:6px 0 15px}
+#cuePreview .posters button{flex:0 0 134px;padding:5px;text-align:left;font-size:14px;align-self:stretch;margin:0;overflow:hidden}
+#cuePreview .posters button[aria-pressed=true]{border:2px solid #65efdb;background:#203342}
+#cuePreview .posters b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#cuePreview .art{aspect-ratio:2/3;background:linear-gradient(145deg,#5847a7,#162340);display:grid;place-items:center;font-size:35px;border-radius:6px;margin-bottom:6px}
+#cuePreview .art img{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:6px}
+#cuePreview progress{accent-color:#66ead2;width:100%;height:14px}
+#cuePreview video{display:block;background:black;width:100%;max-height:46vh;aspect-ratio:16/9;border-radius:12px}
+#cuePreview .rail{cursor:pointer;height:24px}
+#cuePreview .rail i{pointer-events:none}
+#cuePreview .rail em{position:absolute;height:140%;top:-20%;width:2px;background:white}
+#cuePreview .primary{font-weight:600;background:#6845db}
+#cuePreview button:disabled{opacity:.5;cursor:default}
+#cuePreview select{min-width:120px}
+#cuePreview #jobs{width:99%}
+#cuePreview #stats{background:linear-gradient(112deg,#28234b,#142537)}
+</style>
+<div class="wrap"><small>CUE &nbsp; / &nbsp; 0.14</small><h1>▶│ Cue</h1>
+<div class="box" id="stats" aria-live="polite"></div><output role="alert"></output>
+<h2 id="choose"></h2><div class="posters"></div>
+<select id="season"></select><select id="target"></select><div id="tools"></div>
+<details class="box"><summary id="cfg"></summary><div id="options"></div><div id="exports"></div></details>
 <p><a id="share" target="_blank" rel="noopener"></a></p>
-<input id="filter"><select id="jobs"></select><div id="detail"></div></div>
+<h2 id="review"></h2><input id="filter"><select id="jobs"></select><div id="detail"></div></div>
 <script>
 (function(){
 const page=document.querySelector('#cuePreview'),$=s=>page.querySelector(s),fr=navigator.language.startsWith('fr'),tr=(x,y)=>fr?x:y;
@@ -24,78 +44,180 @@ const btn=(p,label,fn,cls)=>{const b=el('button',p,label,cls);b.type='button';b.
 const clock=n=>new Date(Math.round(n*1000)).toISOString().slice(11,23);
 function parse(s){if(!/^\d\d:[0-5]\d:[0-5]\d(\.\d{1,3})?$/.test(s))throw Error();return s.split(':').reduce((n,t)=>60*n+Number(t),0)}
 const colors={Intro:'#74e9d9',Recap:'#ffcc7b',Outro:'#c3a0ff',Unknown:'#abb3c6'};
-let jobs=[],selected='';
+let jobs=[],selected='',group='',season='',target='',scope=[],paused=true,timer,busy=false,url,controller;
+const states=fr?{waiting:'En attente',running:'Analyse en cours',done:'Terminé',backoff:'Nouvelle tentative prévue',failed:'Échec',offline:'Hors ligne',excluded:'Exclu',ignored:'Ignoré',cancelled:'Arrêté'}:{};
+const labels=fr?{Intro:'Introduction',Recap:'Récapitulatif',Outro:'Générique de fin',Unknown:'À identifier',correct:'Correct',wrong:'Incorrect',adjust:'À corriger',missing:'Manquant',accept:'Validé',reject:'Supprimé',undo:'Annulé',compare:'Comparaison',density:'Densité',strict:'Strict'}:{};
+const name=x=>labels[x]||states[x]||x;
 const call=(op,q={})=>ApiClient.ajax({type:'POST',url:ApiClient.getUrl('CuePreview/admin'),contentType:'application/json',dataType:'json',data:JSON.stringify({op,...q})});
 const msg=t=>$('output').textContent=t;
-async function load(op='list',q={}){
+const valid=j=>!['offline','excluded','ignored'].includes(j.state);
+const subset=()=>jobs.filter(j=>valid(j)&&(!group||group===j.group)&&(!season||season===String(j.season))&&(!target||target===j.id));
+function stats(status){
+ const a=jobs.filter(j=>valid(j)&&(!scope.length||scope.includes(j.id))),n=a.filter(j=>j.state==='done').length;
+ const s=$('#stats');s.replaceChildren();
+ const pending=a.filter(j=>j.state!=='done'),running=pending.find(j=>j.state==='running');
+ const title=paused?tr('En pause','Paused'):!pending.length?tr('Terminé','Complete'):status==='Playback'?tr('En attente de la fin de la lecture','Waiting for playback to end'):running?running.series+' · S'+running.season+' E'+running.number:status==='Paused'?tr('Hors plage horaire','Outside schedule'):status==='Check worker / storage'?tr('Vérifier le moteur et le stockage','Check worker and storage'):tr('File d’analyse','Analysis queue');
+ el('h2',s,title+'   ·   '+n+' / '+a.length);
+ const progress=!paused&&status!=='Playback'?running?.progress:null;
+ if(progress){
+   const stages={
+     audio:tr('Analyse audio','Audio analysis'),
+     align:tr('Comparaison audio','Audio matching'),
+     video:tr('Analyse vidéo','Video analysis'),
+     detect:tr('Recherche des segments','Segment detection'),
+     ocr:progress.backend==='text'?tr('Reconnaissance du texte','Text recognition'):tr('Images pour l’OCR','Frames for OCR')
+   };
+   const suffix=progress.index>0?tr(' · référence ',' · reference ')+progress.index:'';
+   const label=stages[progress.stage]+suffix;
+   el('div',s,label+' · '+tr('étape ','step ')+progress.step+' / '+progress.stages);
+   const bar=el('progress',s);bar.max=1;bar.setAttribute('aria-label',label);
+   if(Number.isFinite(progress.fraction))bar.value=progress.fraction;
+   const details=[];
+   if(Number.isFinite(progress.fraction))details.push(Math.floor(100*progress.fraction)+' %');
+   if(progress.backend==='vaapi')details.push(tr('GPU (VA-API)','GPU (VA-API)'));
+   if(progress.backend==='cpu')details.push('CPU');
+   if(Number.isFinite(progress.eta)&&progress.fraction<1){
+     const seconds=Math.ceil(progress.eta);
+     const time=seconds>=60?Math.floor(seconds/60)+' min '+seconds%60+' s':seconds+' s';
+     details.push(tr('≈ '+time+' pour cette étape','≈ '+time+' for this step'));
+   }
+   if(details.length)el('div',s,details.join(' · '));
+ }else{
+   const bar=el('progress',s);bar.setAttribute('aria-label',tr('File d’analyse','Analysis queue'));
+   bar.max=a.length||1;
+   if(!running||paused||status==='Playback')bar.value=n;
+ }
+ el('div',s,[...new Set(a.map(j=>j.state))].map(x=>a.filter(j=>j.state===x).length+' '+name(x)).join('  ·  ')+'  ·  '+jobs.reduce((n,j)=>n+j.feedback.length,0)+tr(' avis',' reports'));
+}
+async function load(op='list',q={},poll=false){
+ if(busy)return;busy=true;
  try{
- const {status,libraries,data}=await call(op,q);
- if(data.error){msg(data.error);return}
- if(op==='settings')return load('scan');
- msg('');jobs=data.jobs;
- const counts={};for(const j of jobs)counts[j.state]=(counts[j.state]||0)+1;
- $('#stats').textContent=status+'  ·  '+jobs.length+' '+tr('sources','sources')+'  ·  '+Object.entries(counts).map(x=>x.join(' ')).join('  ·  ')+'  ·  '+jobs.reduce((a,j)=>a+j.feedback.length,0)+tr(' avis',' reports');
+ let res=await call(op,q);
+ if(op==='settings'&&!res.data.error)res=await call('scan');
+ const {status,libraries,data}=res;
+ if(data.error)throw Error();
+ const changed=jobs.map(j=>j.id+j.state+j.revision).join()!==data.jobs.map(j=>j.id+j.state+j.revision).join();
+ jobs=data.jobs;paused=data.paused;scope=data.scope||[];stats(status);
+ if(poll){
+ if(changed&&!$('#detail video')&&!$('#detail input')&&!$('#options').closest('details').open)render();
+ return}
+ msg('');
  const p=$('#options');p.replaceChildren();let settings=data.settings;
  el('p',p,tr('Bibliothèques incluses','Included libraries'));
  for(const f of libraries){
  let l=el('label',p,f),n=el('input',l);n.type='checkbox';n.checked=settings.folders.includes(f);n.onchange=()=>settings.folders=n.checked?[...settings.folders,f]:settings.folders.filter(x=>x!==f)}
- for(const [k,label] of Object.entries({exclude:tr('Exclure série, série:saison ou ID (virgules)','Exclude series, series:season or item ID (commas)'),start:tr('Heure début','Start hour'),end:tr('Heure fin','End hour'),refs:tr('Références','References'),language:tr('Langue','Language'),profile:tr('Profil','Profile'),days:'TTL (d)',mb:'Cache MiB',ram:'RAM MiB',ocr:'OCR'})){
+ for(const [k,label] of Object.entries({exclude:tr('Exclure série, série:saison ou ID (virgules)','Exclude series, series:season or item ID (commas)'),start:tr('Heure début','Start hour'),end:tr('Heure fin','End hour'),refs:tr('Références','References'),language:tr('Langue','Language'),profile:tr('Profil','Profile'),days:tr('Cache (jours)','Cache (days)'),mb:'Cache MiB',ram:'RAM MiB',ocr:tr('Lire le texte à l’écran (OCR)','Read on-screen text (OCR)')})){
  let l=el('label',p,label),n=el(k==='profile'?'select':'input',l);
- if(k==='profile')for(const v of ['compare','strict','density'])n.add(new Option(v,v));
+ if(k==='profile')for(const v of ['compare','strict','density'])n.add(new Option(name(v),v));
  if(k==='ocr'){n.type='checkbox';n.checked=settings[k]}else{n.value=settings[k];if(typeof settings[k]==='number'){n.type='number';n.style.width='100px'}}
  n.onchange=()=>settings[k]=k==='ocr'?n.checked:k==='exclude'?n.value.split(',').map(s=>s.trim()).filter(Boolean):n.type==='number'?+n.value:n.value
  }
- btn(p,tr('Enregistrer et analyser','Save and scan'),()=>load('settings',{settings}),'primary');render()
- }catch{msg(tr('Worker indisponible. Vérifie les chemins et les droits.','Worker unavailable. Check paths and permissions.'))}
+ btn(p,tr('Enregistrer et mettre en pause','Save and pause'),()=>load('settings',{settings}),'primary');render()
+ }catch{msg(tr('Action impossible. Vérifie les bornes, les chevauchements et la connexion, puis actualise.','Check times, overlapping segments and connection, then refresh.'))}finally{busy=false}
 }
 function render(){
- let list=$('#jobs');list.replaceChildren();
- for(const r of jobs){
- let text=r.folder+' / '+r.series+' · S'+r.season+' E'+r.number+' · '+r.title+' · '+r.state+' / '+r.id.slice(0,6);
- if(text.toLowerCase().includes($('#filter').value.toLowerCase()))list.add(new Option(text,r.id,false,r.id===selected))
+ const row=$('.posters');row.replaceChildren();
+ const groups=new Map(jobs.filter(valid).map(j=>[j.group,j.series]));
+ if(!groups.has(group))group='';
+ for(const [g,title] of [['',tr('Toutes les séries','All series')],...groups]){
+ const a=jobs.filter(j=>valid(j)&&(!g||j.group===g));
+ const b=btn(row,'',()=>{group=g;target=season='';selected='';render()});b.setAttribute('aria-pressed',String(group===g));
+ const art=el('div',b,g?'':'▦','art');
+ if(g){let img=el('img',art);img.alt='';img.loading='lazy';img.onerror=()=>art.textContent=title.slice(0,2);img.src=ApiClient.getUrl('Items/'+g+'/Images/Primary',{maxWidth:270})}
+ el('b',b,title);el('small',b,a.filter(j=>j.state==='done').length+' / '+a.length)
+ }
+ const seas=$('#season'),ep=$('#target');seas.replaceChildren(new Option(tr('Toutes les saisons','All seasons'),''));
+ if(group)for(const n of new Set(jobs.filter(j=>j.group===group&&valid(j)).map(j=>String(j.season))))seas.add(new Option(tr('Saison ','Season ')+n,n));
+ seas.disabled=!group;seas.value=season;seas.onchange=()=>{season=seas.value;target=selected='';render()};
+ const old=target;target='';ep.replaceChildren(new Option(tr('Tous les épisodes','All episodes'),''));
+ if(group)for(const j of subset())ep.add(new Option('S'+j.season+' E'+j.number+' · '+j.title,j.id));
+ ep.disabled=!group;ep.value=old;target=ep.value;ep.onchange=()=>{target=selected=ep.value;render()};
+ const t=$('#tools');t.replaceChildren();let a=subset(),redo=a.length&&a.every(j=>j.state==='done');
+ const launch=btn(t,(redo?tr('Réanalyser','Reanalyse'):tr('Lancer l’analyse','Start analysis'))+' ('+a.length+')',()=>{
+ if((redo||!paused)&&!confirm(tr('Remplacer la sélection en cours et analyser les épisodes choisis ?','Replace the current queue with this selection?')))return;
+ load('launch',{ids:a.map(j=>j.id),redo:!!redo})
+ },'primary');launch.disabled=!a.length;
+ if(!paused)btn(t,'Pause',()=>load('pause'));
+ btn(t,tr('Actualiser','Refresh'),()=>load());
+ el('p',t,tr('Les épisodes voisins peuvent servir de référence. Aucun saut automatique.','Nearby episodes may be used for comparison. No automatic skipping.'));
+ list()
+}
+function list(){
+ const l=$('#jobs');l.replaceChildren();
+ for(const j of subset()){
+ const text=j.series+' · S'+j.season+' E'+j.number+' · '+j.title+' — '+name(j.state);
+ if(text.toLowerCase().includes($('#filter').value.toLowerCase()))l.add(new Option(text,j.id,false,j.id===selected))
  }detail()
 }
-function detail(){
- const p=$('#detail');p.replaceChildren();selected=$('#jobs').value;const r=jobs.find(j=>j.id===selected);if(!r)return;
- let a=el('a',p,tr('Vérifier dans Jellyfin','Review in Jellyfin'));a.href='#/details?id='+encodeURIComponent(r.item);a.target='_blank';
- btn(p,tr('Réanalyser','Retry'),()=>load('retry',{id:r.id}));
- el('p',p,[r.error,...(r.notes||[]),r.duration&&clock(r.duration),r.language,r.elapsed&&r.elapsed.toFixed(2)+' s',r.cacheHits!=null?'Cache × '+r.cacheHits:''].filter(Boolean).join(' · '));
- const rail=el('div',p,null,'rail');
- for(const c of r.candidates||[]){
- let bar=el('i',rail);Object.assign(bar.style,{left:100*c.start/r.duration+'%',width:100*(c.end-c.start)/r.duration+'%',background:colors[c.role]});bar.title=c.role+' '+clock(c.start)
- }
- function card(c,index,feedback=false){
- let box=el('div',p,null,'box');el('small',box,feedback?tr('AVIS · ','FEEDBACK · ')+c.rating:tr('PROPOSITION','CANDIDATE'));
- el('h2',box,c.role+'   '+clock(c.start)+' — '+clock(c.end)).style.color=colors[c.role];
- el('p',box,[c.evidence,c.conflict?'⚠ Conflict':'',c.ref?.slice(0,8),...['K','O','V'].filter(k=>c[k]).map(k=>k+' '+c[k].join('–'))].filter(Boolean).join(' · '));
- if(r.state!=='done'||c.current===false){el('p',box,tr('Archivé','Archived'));return}
- let role=el('select',box);for(let v of Object.keys(colors))role.add(new Option(v,v));role.value=c.role;
- let x=el('input',box),y=el('input',box);x.size=y.size=13;x.value=clock(c.start);y.value=clock(c.end);
- function save(action){
- try{
- if(!confirm(tr('Confirmer la décision privée après vérification vidéo ? Aucun saut ne sera publié.','Confirm private decision after video review? No skip will be published.')))return;
- load('review',{id:r.id,revision:r.revision,index,role:role.value,start:parse(x.value),end:parse(y.value),action,feedback,confirmed:true})
- }catch{msg('hh:mm:ss.xxx')}}
- btn(box,tr('Valider localement','Accept locally'),()=>save('accept'),'primary');
- btn(box,tr('Rejeter','Reject'),()=>save('reject'))
- }
- if(r.active.length)el('p',p,tr('Rep�res apr�s revue � ','Reviewed timeline � ')+r.curated.map(v=>v.role+' '+clock(v.start)+' � '+clock(v.end)).join(' / '));
- for(const v of r.active){let line=el('p',p,v.action+' · '+v.role+' '+clock(v.start)+' — '+clock(v.end));btn(line,tr('Annuler','Undo'),()=>load('review',{...v,action:'undo',id:r.id,revision:r.revision}))}
- for(const v of r.feedback)card(v,v.index,true);
- (r.candidates||[]).forEach((v,i)=>card(v,i));
- if(r.state==='done')btn(p,tr('+ Repère manuel','+ Manual segment'),()=>card({role:'Intro',start:0,end:Math.min(1,r.duration)},-1));
- let h=el('details',p);el('summary',h,tr('Historique','History')+' · '+r.history.length);el('pre',h,JSON.stringify(r.history,null,2))
+function release(){
+ controller?.abort();if(url)URL.revokeObjectURL(url);url=null;
+ const v=$('#detail video');if(v){v.pause();v.removeAttribute('src');v.load()}
 }
-$('#filter').placeholder=tr('Filtrer','Filter');$('#filter').oninput=render;$('#jobs').onchange=detail;
+function detail(){
+ release();const p=$('#detail');p.replaceChildren();selected=$('#jobs').value;const r=jobs.find(j=>j.id===selected);if(!r)return;
+ const link=el('a',p,tr('Ouvrir dans Jellyfin ↗','Open in Jellyfin ↗'));link.href='#/details?id='+encodeURIComponent(r.item);link.target='_blank';link.rel='noopener';
+ if(r.state!=='done'){el('p',p,name(r.state)+(r.error?' · '+r.error:''));return}
+ const video=el('video',p);video.controls=true;video.dataset.cuePreview='1';video.playsInline=true;
+ const hint=el('small',p,tr('Clique sur la frise pour charger 30 secondes.','Click the timeline to load 30 seconds.'));
+ const rail=el('div',p,null,'rail');let offset=0;
+ for(const c of r.curated){
+ let bar=el('i',rail);Object.assign(bar.style,{left:100*c.start/r.duration+'%',width:100*(c.end-c.start)/r.duration+'%',background:colors[c.role]})
+ }
+ const cursor=el('em',rail);video.ontimeupdate=()=>cursor.style.left=100*(offset+video.currentTime)/r.duration+'%';
+ async function seek(t){
+ controller?.abort();const req=controller=new AbortController();
+ try{
+ hint.textContent=tr('Chargement…','Loading…');video.pause();
+ let start=Math.max(0,Math.floor(t)-5);
+ const res=await fetch(ApiClient.getUrl('CuePreview/clip/'+r.item,{source:r.source,start}),{headers:{Authorization:'MediaBrowser Client="Cue", Device="Web", DeviceId="'+ApiClient.deviceId()+'", Version="0.14.0", Token="'+ApiClient.accessToken()+'"'},signal:req.signal,redirect:'error'});
+ if(!res.ok)throw Error();const blob=await res.blob();if(req.signal.aborted)return;
+ if(url)URL.revokeObjectURL(url);offset=start;video.src=url=URL.createObjectURL(blob);
+ video.onloadedmetadata=()=>{video.currentTime=t-start;video.play().catch(()=>{})};
+ hint.textContent=tr('Extrait à partir de ','Clip from ')+clock(start)
+ }catch{if(!req.signal.aborted)hint.textContent=tr('Extrait indisponible. Réessaie ou ouvre Jellyfin.','Clip unavailable. Retry or open Jellyfin.')}
+ }
+ rail.onclick=e=>seek(r.duration*(e.clientX-rail.getBoundingClientRect().left)/rail.clientWidth);
+ for(const role in colors)el('span',p,'● '+name(role)+'   ').style.color=colors[role];
+ el('p',p,clock(r.duration)+' · '+r.language+' · '+(r.notes.includes('OCR off')?tr('OCR désactivé','OCR off'):tr('OCR activé','OCR on')));
+ btn(p,tr('Lire le début','Play start'),()=>seek(0));
+ btn(p,tr('+ Repère manuel','+ Manual segment'),()=>card({role:'Intro',start:0,end:Math.min(1,r.duration)},-1));
+ function card(c,index,feedback=false){
+ let box=el('div',p,null,'box');el('small',box,feedback?tr('AVIS · ','FEEDBACK · ')+name(c.rating):tr('REPÈRE','SEGMENT'));
+ el('h2',box,name(c.role)+'   '+clock(c.start)+' — '+clock(c.end)).style.color=colors[c.role];
+ if(c.current===false){el('p',box,tr('Archivé','Archived'));return}
+ let role=el('select',box);for(let v of Object.keys(colors))role.add(new Option(name(v),v));role.value=c.role;
+ for(const [label,key] of [[tr('Début','Start'),'start'],[tr('Fin','End'),'end']]){
+ let l=el('label',box,label),n=el('input',l);n.size=13;n.value=clock(c[key]);n.dataset.bound=key;
+ btn(l,'▷',()=>{try{seek(parse(n.value))}catch{msg('hh:mm:ss.xxx')}}).title=tr('Vérifier','Check');
+ btn(l,tr('Ici','Here'),()=>{if(video.readyState)n.value=clock(offset+video.currentTime)}).title=tr('Utiliser la position du lecteur','Use player position')
+ }
+ function save(action,publish=false){
+ try{
+ const start=parse(box.querySelector('[data-bound=start]').value),end=parse(box.querySelector('[data-bound=end]').value);
+ if(start>=end||end>r.duration||action==='accept'&&role.value==='Unknown')throw Error();
+ if(publish&&!confirm(tr('Après vérification, proposer ce bouton à tous les spectateurs du lecteur web ?','After review, show this button to all web viewers?')))return;
+ load('review',{id:r.id,revision:r.revision,index,role:role.value,start,end,action,feedback,confirmed:true,publish})
+ }catch{alert(tr('Choisis un rôle et des bornes valides (hh:mm:ss.xxx).','Choose a role and valid times (hh:mm:ss.xxx).'))}}
+ btn(box,tr('Valider en privé','Accept privately'),()=>save('accept'));
+ btn(box,tr('Valider et afficher le bouton','Approve and show button'),()=>save('accept',true),'primary');
+ btn(box,tr('Supprimer','Remove'),()=>save('reject'))
+ }
+ for(const v of r.active){let line=el('p',p,name(v.action)+' · '+name(v.role)+' '+clock(v.start)+' — '+clock(v.end)+(v.publish?tr(' · Lecteur web',' · Web player'):''));btn(line,tr('Annuler','Undo'),()=>load('review',{...v,action:'undo',id:r.id,revision:r.revision}))}
+ for(const v of r.feedback)card(v,v.index,true);
+ for(const v of r.curated)card(v,v.index);
+ let h=el('details',p);el('summary',h,tr('Historique','History')+' · '+r.history.length);
+ for(const v of r.history)el('p',h,name(v.action)+' · '+name(v.role)+' · '+clock(v.start)+' — '+clock(v.end)+' · '+new Date(v.date*1000).toLocaleString())
+}
+$('#choose').textContent=tr('1   Choisir les épisodes','1   Choose episodes');$('#review').textContent=tr('2   Vérifier les repères','2   Review segments');
+$('#filter').placeholder=tr('Filtrer les résultats','Filter results');$('#filter').oninput=list;$('#jobs').onchange=detail;
 $('#share').href=ApiClient.getUrl('CuePreview/feedback/page');$('#share').textContent=tr('Page de retour utilisateur ↗','Viewer feedback page ↗');
-$('#cfg').textContent=tr('Bibliothèques et paramètres','Libraries and settings');
-$('#safety').textContent=tr('Observation uniquement. Les décisions restent privées.','Observation only. Decisions stay private.');
-for(const [op,label] of Object.entries({list:tr('Actualiser','Refresh'),scan:tr('Analyser','Scan'),pause:'Pause',resume:tr('Reprendre','Resume'),cancel:tr('Arrêter','Cancel')}))btn($('#tools'),label,()=>load(op),op==='scan'?'primary':'');
-for(const format of ['JSON','CSV'])btn($('#tools'),tr('Étude ','Study ')+format,async()=>{
+$('#cfg').textContent=tr('Paramètres avancés et export','Advanced settings and export');
+for(const format of ['JSON','CSV'])btn($('#exports'),tr('Étude ','Study ')+format,async()=>{
  let rows=(await call('study')).data;
  let csv=['sample,group,rating,role,start,end,current',...rows.map(r=>[r.sample,r.group,r.rating,r.role,r.start,r.end,r.current].join(','))].join('\n');
  let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([format==='CSV'?csv:JSON.stringify(rows)]));a.download='cue.'+format.toLowerCase();a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 });
-page.addEventListener('pageshow',()=>load());load()
+function init(){clearInterval(timer);load();timer=setInterval(()=>{if(page.isConnected&&!document.hidden&&page.getClientRects().length)load('list',{},true)},10000)}
+page.addEventListener('pageshow',init);page.addEventListener('pagehide',()=>{clearInterval(timer);release()});init()
 })();
 </script></div>
