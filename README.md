@@ -5,6 +5,7 @@
   <img src="https://img.shields.io/badge/status-research%20prototype-F2A541" alt="Status: research prototype">
   <img src="https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white" alt="Python 3.11 or later">
   <img src="https://img.shields.io/badge/for-Jellyfin-AA5CC3?logo=jellyfin&logoColor=white" alt="For Jellyfin">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-3FB950" alt="License: GPL-3.0"></a>
   <a href="paper/cue.pdf"><img src="https://img.shields.io/badge/paper-PDF-00A4DC" alt="Paper"></a>
 </p>
 
@@ -150,6 +151,10 @@ python engine.py <season folder> [files at a time] [hardware decoder]
 ## Contributing
 
 Reports of wrong timings are the most useful help today. [Open an issue](https://github.com/WinstoneDev/Jellyfin-Cue/issues/new/choose) with the series, the episode and the right times, but **never send video, sound or subtitle files**. To change the code, read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+
+## License
+
+Cue is free software under the [GNU General Public License v3.0](LICENSE). You may use, change and share it; if you distribute a changed version, it must stay under the same license.
 
 ---
 

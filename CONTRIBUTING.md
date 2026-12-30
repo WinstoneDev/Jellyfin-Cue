@@ -26,3 +26,7 @@ Use the "Wrong timing" form. Give the series, the season and episode, the times 
 - When in doubt, propose nothing: skipping a scene is worse than leaving some credits.
 - A new rule comes with a check in `research/check.py`. A new threshold says where its value comes from.
 - Numbers in the documentation are measured, never guessed.
+
+## License
+
+By contributing, you agree that your work is shared under the [GPL-3.0](LICENSE), like the rest of the project.
