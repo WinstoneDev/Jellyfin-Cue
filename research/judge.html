@@ -1,0 +1,64 @@
+<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><title>Cue, relecture</title>
+<style>
+:root{--bg:#14161a;--card:#1e2127;--line:#343943;--ink:#eceef2;--dim:#a3abb8;--in:#e8a33d;--ok:#4fb286;--bad:#e2685c}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+h1{font-size:18px;margin:0 auto 0 0}main{max-width:820px;margin:auto;padding:16px}
+select,button,input{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:9px 13px;min-height:44px}
+button{cursor:pointer}button:hover{border-color:var(--dim)}:focus-visible{outline:2px solid var(--in);outline-offset:2px}
+.ok{background:#235c44;border-color:var(--ok)}button.mark{background:#5a3d10;border-color:var(--in)}[hidden]{display:none!important}.on{box-shadow:0 0 0 2px var(--ink)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}.dim{color:var(--dim)}
+h2{font-size:24px;margin:6px 0 2px;text-wrap:balance}.stage{position:relative;margin-top:14px;background:#000;border-radius:10px;overflow:hidden}
+video{display:block;width:100%;aspect-ratio:16/9;background:#000}
+.tag{position:absolute;top:10px;left:10px;padding:4px 10px;border-radius:6px;background:#000b;font-weight:600}.tag.in{background:var(--in);color:#1b1200}
+.bar{position:relative;height:14px;background:#2b3038;margin-top:8px;border-radius:7px;cursor:pointer;overflow:hidden}
+.bar i{position:absolute;top:0;bottom:0;background:var(--in);opacity:.75}.bar b{position:absolute;top:0;bottom:0;width:3px;background:#fff}
+#done{min-height:24px;margin-top:10px}input{width:110px}#list button{min-height:36px;padding:5px 10px;font-variant-numeric:tabular-nums}
+.g{border-color:var(--ok)}.r{border-color:var(--bad)}
+</style>
+<header><h1>Cue, relecture</h1><select id="season" aria-label="Saison"></select><span id="count" class="dim"></span></header>
+<main><div id="where" class="dim"></div><h2 id="ask"></h2><div id="hint" class="dim"></div>
+<div class="stage"><video id="v" controls playsinline preload="auto"></video><div id="tag" class="tag"></div></div>
+<div class="bar" id="bar"><i id="zone"></i><b id="head"></b></div>
+<div class="row"><button data-go="-1">− 1 s</button><button data-go="-.1">− 0,1 s</button><span id="now" class="dim"></span><button data-go=".1">+ 0,1 s</button><button data-go="1">+ 1 s</button><button id="wide">Voir plus large</button></div>
+<div class="row"><button class="ok" id="good">C’est bon</button><button id="here">Le vrai moment est ici</button><button id="none">Il n’y en a pas dans cet épisode</button><button id="unsure">Je ne sais pas</button></div>
+<div class="row" id="pair"><button class="mark" id="from">Commence ici</button><button class="mark" id="to">Finit ici</button><span id="both"></span></div>
+<div class="row" id="parts"><button id="back">5 minutes avant</button><button id="fwd">5 minutes après</button></div>
+<div class="row"><label id="typedfor" for="typed" class="dim">Hors de l’extrait, à la minute</label><input id="typed" placeholder="mm:ss"><button id="send">Valider</button></div>
+<div id="done" role="status"></div><div class="row"><button id="prev">Précédent</button><button id="next">Suivant</button></div>
+<div class="row" id="list"></div></main>
+<script>
+const $=i=>document.getElementById(i),v=$('v'),N={recap:'recap',opening:'intro',credits:'générique de fin'};let all=[],set=[],k=0,wide=false,part=null,from=0,span=[0,0];
+const clock=t=>{t=Math.max(0,t);return Math.floor(t/60)+':'+(t%60).toFixed(1).padStart(4,'0')};
+const api=async(u,b)=>{const r=await fetch(u,b&&{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});if(!r.ok)throw Error(await r.text());return r.json()};
+function show(){const c=set[k],w=c.side=='start'?'commence':'finit';wide=wide||c.at==null;
+ const no=c.at==null,name=c.kind=='opening'?'L’intro':'Le '+N[c.kind];span=part!=null?[part*300,Math.min(c.length,part*300+300)]:wide?c.wide:c.near;
+ $('pair').hidden=$('parts').hidden=!no;$('here').hidden=no;$('from').textContent=name+' commence ici';$('to').textContent=name+' finit ici';$('good').textContent=no?'C’est exact, il n’y en a pas':'C’est bon';
+ $('typedfor').textContent=no?'Aller directement à':'Hors de l’extrait, à la minute';$('send').textContent=no?'Y aller':'Valider';$('back').disabled=span[0]<=0;$('fwd').disabled=span[1]>=c.length-1;
+ from=span[0];
+ $('where').textContent=c.season+', '+c.episode;
+ $('ask').textContent=c.at==null?`Cue ne trouve pas de ${N[c.kind]}. C’est exact ?`:`Est-ce que ${c.kind=='opening'?"l’intro":'le '+N[c.kind]} ${w} ici, à ${clock(c.at)} ?`;
+ $('hint').textContent=c.at==null?'S’il y en a, mets la vidéo au début et appuie sur le premier bouton orange, puis à la fin et appuie sur le second.':'L’étiquette passe en orange quand Cue pense être dans '+(c.kind=='opening'?'l’intro.':'le '+N[c.kind]+'.');
+ v.src=`clip/${c.id}/${part!=null?part:wide?'wide':'near'}`;v.play().catch(()=>{});$('wide').hidden=wide;$('none').hidden=c.at==null;
+ const z=$('zone').style,L=span[1]-span[0],p=c.at==null?0:(c.at-from)/L*100;z.left=c.side=='start'?p+'%':0;z.width=c.at==null?0:(c.side=='start'?100-p:p)+'%';
+ state();tick()}
+function state(){const c=set[k],a=c.answer;$('done').textContent=a?'Ta réponse : '+({good:'c’est bon',none:'il n’y en a pas',unsure:'je ne sais pas'}[a.verdict]||(c.at==null?'enregistrée':'le vrai moment est '+clock(a.time))):'';const y=c.at==null&&a&&a.verdict=='moved'?a:{};$('both').textContent='Début : '+(y.time==null?'à mettre':clock(y.time))+' · Fin : '+(y.end==null?'à mettre':clock(y.end));
+ $('count').textContent=set.filter(c=>c.answer).length+' sur '+set.length+' relus';
+ $('list').replaceChildren(...set.map((c,i)=>{const b=document.createElement('button');b.textContent=c.number+' '+N[c.kind]+(c.at==null?'':c.side=='start'?' début':' fin');b.className=(i==k?'on ':'')+(c.answer?c.answer.verdict=='good'?'g':'r':'');b.onclick=()=>go(i);return b}))}
+function go(i){k=Math.min(set.length-1,Math.max(0,i));wide=false;part=null;show()}
+async function mark(w){const c=set[k],a=c.answer&&c.answer.verdict=='moved'?c.answer:{},b={id:c.id,verdict:'moved',time:a.time??null,end:a.end??null};b[w]=from+v.currentTime;
+ if(b.time!=null&&b.end!=null&&b.end<=b.time){$('done').textContent='La fin doit être après le début. Déplace la vidéo et réessaie.';return}
+ try{c.answer=await api('answer',b);state();$('done').textContent=c.answer.time!=null&&c.answer.end!=null?'C’est noté. Tu peux passer au suivant.':'C’est noté. Il reste '+(c.answer.time==null?'le début.':'la fin.')}catch(e){$('done').textContent='Pas enregistré : '+e.message}}
+function jump(t){part=Math.floor(t/300);show();v.addEventListener('loadedmetadata',()=>{v.pause();v.currentTime=t-from},{once:true})}
+async function answer(verdict,time){const c=set[k];try{c.answer=await api('answer',{id:c.id,verdict,time});const n=set.findIndex((c,i)=>i>k&&!c.answer);n<0?state():go(n)}catch(e){$('done').textContent='Pas enregistré : '+e.message}}
+function tick(){const c=set[k];if(!c)return;const t=from+v.currentTime,i=c.at!=null&&(c.side=='start'?t>=c.at:t<c.at);$('now').textContent=clock(t);$('head').style.left=v.currentTime/(span[1]-span[0])*100+'%';
+ $('tag').textContent=v.error?'extrait illisible':v.readyState<2?'préparation de l’extrait…':c.at==null?'rien trouvé':i?'dans '+(c.kind=='opening'?'l’intro':'le '+N[c.kind]):'épisode';$('tag').className='tag'+(i?' in':'')}
+setInterval(tick,50);document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{v.pause();v.currentTime+=+b.dataset.go});
+$('bar').onclick=e=>{const r=$('bar').getBoundingClientRect();v.currentTime=(e.clientX-r.left)/r.width*(span[1]-span[0])};
+$('from').onclick=()=>mark('time');$('to').onclick=()=>mark('end');$('back').onclick=()=>{part=Math.max(0,Math.ceil(from/300)-1);show()};$('fwd').onclick=()=>{part=Math.floor(span[1]/300);show()};
+$('wide').onclick=()=>{wide=true;show()};$('good').onclick=()=>answer('good');$('here').onclick=()=>answer('moved',from+v.currentTime);$('none').onclick=()=>answer('none');$('unsure').onclick=()=>answer('unsure');
+$('send').onclick=()=>{const p=$('typed').value.trim().replace(',','.').split(':').map(Number),t=p.reduce((a,b)=>a*60+b,0);if(!$('typed').value.trim()||!isFinite(t)||t<0||t>=set[k].length){$('done').textContent='Écris le temps sous la forme 12:34.';return}$('typed').value='';if(set[k].at==null)return jump(t);answer('moved',t)};
+$('prev').onclick=()=>go(k-1);$('next').onclick=()=>go(k+1);v.onerror=()=>{$('done').textContent='Cet extrait ne se charge pas. Passe au suivant et dis-le-moi.'};
+$('season').onchange=()=>{set=all.filter(c=>c.season==$('season').value);const n=set.findIndex(c=>!c.answer);go(n<0?0:n)};
+api('cues').then(r=>{all=r;for(const s of new Set(all.map(c=>c.season)))$('season').add(new Option(s,s));$('season').onchange()}).catch(e=>$('ask').textContent='La page ne reçoit rien du serveur : '+e.message);
+</script></html>

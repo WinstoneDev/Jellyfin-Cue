@@ -1,0 +1,731 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern,microtype}
+\usepackage[margin=27mm]{geometry}
+\usepackage{amsmath,amssymb,amsthm,booktabs,array,enumitem,xcolor,caption}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage[colorlinks,linkcolor=black,citecolor=black,urlcolor=black]{hyperref}
+
+\definecolor{ink}{HTML}{191919}\definecolor{muted}{HTML}{666666}
+\definecolor{blue1}{HTML}{257DE0}\definecolor{orange1}{HTML}{F47230}\definecolor{aqua1}{HTML}{00B894}
+\pgfplotsset{every axis/.append style={
+  width=.49\textwidth,height=54mm,axis lines=left,axis line style={muted!60},
+  grid=major,grid style={muted!15},tick style={muted!60},
+  label style={font=\footnotesize,text=ink},tick label style={font=\scriptsize,text=muted},
+  title style={font=\small,text=ink,align=center},
+  legend style={draw=none,fill=none,font=\scriptsize,text=ink,cells={anchor=west}},
+  every axis plot/.append style={line width=1.2pt,mark size=1.6pt}}}
+\captionsetup{font=small,labelfont=bf}
+\setlist{itemsep=2pt,topsep=4pt}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{remark}[theorem]{Remark}
+\newcommand{\rulebox}[1]{\par\smallskip\noindent\textbf{Engine rule.} #1\par\smallskip}
+\newcommand{\E}{\mathbb E}\renewcommand{\P}{\mathbb P}
+\newcommand{\1}{\mathbf 1}
+\newcommand{\KL}[2]{D(#1\,\|\,#2)}
+\DeclareMathOperator{\sgn}{sgn}\DeclareMathOperator{\tr}{tr}\DeclareMathOperator{\Var}{Var}\DeclareMathOperator{\Cov}{Cov}
+
+\title{\textbf{Finding Recaps, Openings and End Credits\\ in Television Series}\\[4pt]
+\large Mathematical foundations of the Cue engine}
+\author{The Cue project}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+\noindent
+A media server that offers to skip a recap, an opening or the end credits must find these segments in files it has never seen, on modest hardware, and must almost never skip story. We derive an engine for this task from first principles. Each result fixes one design choice: the audio fingerprint and its sampling grid, the shortest segment that can be found, the search index, the penalty that turns noisy frame scores into segments, the choice of reference episodes, the joint labelling of an episode, the rule that decides what to skip, and the safety trim learned from annotated series. The main results are a flip law for sign fingerprints that is linear in misalignment, upper and lower bounds of the same order $\log M$ on detectable length, a single-penalty segmentation with a false alarm guarantee, and a decision rule that is optimal for any posterior distribution: skip exactly where the probability of being skippable exceeds a cost ratio. The main combinatorial statements are checked by enumeration on small random cases, and the main statistical ones by simulation. On a synthetic season of eight episodes passed through four real codec settings, the method locates all openings and credits, recovers 30 of 36 recap clips with one query phase and 33 with two, and reports no segment outside the planted material. These numbers validate the mathematics. A first run on 137 episodes of eight real series then combines sound with a rule that reads the credits in the key frames of the video. It finds end credits in 136 episodes. In the 111 where the picture decides, no start and no end was seen to cut into the story. In the anime, where sound decides alone, the end passes the chapter by 1.4 to 4.9~s in 13 of 24 episodes and enters the preview. Moreover, the thresholds of the picture rule were set on the same episodes and nothing was annotated blind, so this is a development result. We give the protocol of an independent measurement.
+\end{abstract}
+
+\section{The problem}\label{sec:problem}
+
+\subsection{What has to be found}
+A season is a list of $n$ episodes. Time in an episode is cut into frames of $h=100$~ms. Four sets of frames are easily confused, and keeping them apart prevents most design errors.
+
+\begin{description}[leftmargin=1.6em]
+\item[Repeated core $K$.] Material shared with another episode, up to coding and mixing.
+\item[Role $O$.] What the segment is editorially: recap, opening, end credits, preview.
+\item[Protected content $S$.] Story, jokes, cold opens, dialogue spoken over an opening, scenes placed during or after the credits.
+\item[Skippable set $G$.] The part of a role that a viewer would accept to skip. By definition $G\cap S=\varnothing$.
+\end{description}
+Fingerprints estimate $K$. The user wants $G$. The gap between the two is not a matter of tuning.
+
+\begin{proposition}[Repetition does not define an opening]\label{prop:ident}
+Let a deterministic algorithm use only the audio of the season and output an end point $\hat e$. There are two seasons with identical audio whose skippable intervals end at $e_1$ and $e_2$, for any $e_1<e_2$ inside one repeated core, and on at least one of them $|\hat e-e_i|\ge (e_2-e_1)/2$.
+\end{proposition}
+\begin{proof}
+Use the same theme in both seasons. In the first, the titles are shown until $e_2$. In the second, the titles stop at $e_1$ and silent story images run under the end of the theme. The audio, hence $\hat e$, is the same, and $|\hat e-e_1|+|\hat e-e_2|\ge e_2-e_1$.
+\end{proof}
+\rulebox{Audio repetition proposes intervals. Picture, on-screen text and subtitles must confirm the role and the end points before anything is offered.}
+
+\subsection{Costs}
+Skipping one second of story costs $a$. Leaving one second that could have been skipped costs $b$. The interesting regime is $a\gg b$. Everything upstream therefore has to deliver probabilities, and only the last stage (Section~\ref{sec:action}) turns them into an action.
+
+\subsection{Overview}
+The engine is a cascade. Each stage reduces the amount of data by orders of magnitude, so that the costly stages see little.
+\begin{enumerate}
+\item Fingerprint the audio of each episode once and store it (Section~\ref{sec:finger}).
+\item Look up all episodes in one index for the season (Section~\ref{sec:index}).
+\item Segment the few alignments that receive enough votes (Section~\ref{sec:segment}).
+\item Combine the pairs into a geometry of the season (Section~\ref{sec:season}).
+\item Decode video only around candidates, in merged windows (Section~\ref{sec:cost}), and always read the key frames of the last minutes, since credits need not repeat in sound (Section~\ref{sec:picture}).
+\item Label the whole episode jointly (Section~\ref{sec:label}) and decide (Section~\ref{sec:action}).
+\end{enumerate}
+
+\subsection{Related work}
+Sign fingerprints of time and frequency energy differences were introduced by Haitsma and Kalker \cite{haitsma}, and voting on time offsets by Wang \cite{wang}. Probing neighbouring buckets of a hash table is due to Lv et al.\ \cite{lv}. The significance of high-scoring segments was studied for biological sequences by Karlin and Altschul \cite{karlin}. Estimation from relative measurements and its electrical analogy come from Barooah and Hespanha \cite{barooah}, and semi-Markov labelling from Sarawagi and Cohen \cite{sarawagi}. Conformal prediction with grouped data is treated by Dunn et al.\ \cite{dunn}. Recent work detects openings or credits with learned visual or multimodal models \cite{hao,korolkov}. Among deployed tools, the Jellyfin plugin Intro Skipper \cite{introskipper} already compares audio fingerprints between episodes; it is the natural baseline, and we have not yet compared the engine with it. Our contribution is the chain of results that connects these tools to this problem and fixes the constants of an engine.
+
+\section{Fingerprints}\label{sec:finger}
+
+\subsection{Definition}
+The audio is mixed to mono at 8~kHz. Let $E_{t,k}$ be the logarithm of the energy in band $k\in\{0,\dots,32\}$ of a Hann window of length $W$ starting at $th$. Bands are spaced geometrically between 300 and 3400~Hz. For a time lag of $\ell$ frames define the \emph{margins}
+\begin{equation}\label{eq:margin}
+m_{t,k}=(E_{t,k}-E_{t,k+1})-(E_{t-\ell,k}-E_{t-\ell,k+1}),\qquad 0\le k<32 .
+\end{equation}
+The fingerprint of frame $t$ is the vector of 32 signs of $m_{t,\cdot}$. A constant gain cancels in the first difference, and a fixed equalization of the bands cancels in the second. The reference setting is $W=512$~ms and $\ell=4$.
+
+\subsection{How often bits flip}
+\begin{theorem}[Flip law]\label{thm:flip}
+Let $U,V$ be continuous random variables with median zero and a Gaussian copula with latent correlation $\rho$. Then
+\begin{equation}
+p:=\P(\sgn U\ne\sgn V)=\frac{\arccos\rho}{\pi}.
+\end{equation}
+\end{theorem}
+\begin{proof}
+There are increasing maps $f,g$ with $U=f(Z_1)$, $V=g(Z_2)$ and $(Z_1,Z_2)$ standard Gaussian with correlation $\rho$. Median zero gives $f(0)=g(0)=0$ up to a null set, so the signs of $U,V$ are those of $Z_1,Z_2$. Write $Z_1=\langle u,\xi\rangle$, $Z_2=\langle v,\xi\rangle$ with $\xi$ standard Gaussian in the plane and unit vectors $u,v$ at angle $\theta=\arccos\rho$. The signs differ when the line orthogonal to $\xi$ separates $u$ and $v$. The direction of $\xi$ is uniform, so this has probability $\theta/\pi$.
+\end{proof}
+The Gaussian case goes back to Sheppard \cite{sheppard}. The copula form matters here, because margins of log energies have heavy tails. Figure~\ref{fig:signal} (left) mixes a synthetic theme with unrelated dialogue. The law with a rank-based estimate of $\rho$ is closer than the law with the Pearson correlation, but it still overestimates the flips, by up to $.062$ in absolute terms and by a factor above two at 30~dB. The copula is therefore only approximately Gaussian, and we use the law for its shape and measure $p$ where a number is needed.
+
+\begin{theorem}[Misalignment]\label{thm:mis}
+Let $m(\cdot)$ be a stationary Gaussian margin process in continuous time whose autocorrelation $r$ is twice differentiable at $0$, and let $\omega=\sqrt{-r''(0)}$. Two copies sampled with an offset $\delta$ disagree with probability
+\begin{equation}
+p(\delta)=\frac{\arccos r(\delta)}{\pi}=\frac{\omega|\delta|}{\pi}+o(|\delta|).
+\end{equation}
+\end{theorem}
+\begin{proof}
+Theorem~\ref{thm:flip} with $\rho=r(\delta)=1-\tfrac12\omega^2\delta^2+o(\delta^2)$, and $\arccos(1-x)=\sqrt{2x}\,(1+O(x))$.
+\end{proof}
+The slope $\omega/\pi$ is Rice's rate of zero crossings \cite{rice}. The loss is linear, not quadratic: small offsets are never free. If the reference is sampled every $h$ and the query at $\varphi$ evenly spaced phases, the offset is at most $h/(2\varphi)$ and the worst flip probability is divided by $\varphi$ to first order.
+
+Figure~\ref{fig:signal} (right) shows a straight line for the reference setting, where the worst offset of 50~ms costs $p=.12$. A window half as long with $\ell=2$ costs $.20$; its curve bends, as expected when the offset is no longer small against $1/\omega$. Real codecs cost far less: after removal of their delay, AAC at 128 and 64~kbit/s, AC-3 at 192, MP3 at 96 and Opus at 64 give $p=.002$, $.012$, $.0005$, $.003$ and $.043$. \emph{The grid, not the codec, is the main source of error on a clean copy.}
+\rulebox{Keep $W=512$~ms, $\ell=4$. Store one phase. When looking for short clips, query two phases.}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[title={Theme mixed with dialogue},xlabel={signal to noise ratio (dB)},ylabel={flip probability},ymin=0,ymax=.5,
+ legend pos=south west]
+\addplot[blue1,mark=*] table[x=snr,y=measured]{data/flips.dat};\addlegendentry{measured}
+\addplot[orange1] table[x=snr,y=copula]{data/flips.dat};\addlegendentry{law, rank correlation}
+\addplot[aqua1,dashed] table[x=snr,y=pearson]{data/flips.dat};\addlegendentry{law, Pearson}
+\end{axis}
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+\begin{axis}[title={Grid offset, identical audio},xlabel={offset (ms)},ylabel={flip probability},ymin=0,ymax=.25,xmin=0,xmax=52,
+ legend pos=north west]
+\addplot[blue1,mark=*] table[x=ms,y=long]{data/offset.dat};\addlegendentry{$W=512$ ms, $\ell=4$}
+\addplot[orange1,mark=square*] table[x=ms,y=short]{data/offset.dat};\addlegendentry{$W=256$ ms, $\ell=2$}
+\end{axis}
+\end{tikzpicture}
+\caption{Bit errors. Left: Theorem~\ref{thm:flip}. Right: the loss of Theorem~\ref{thm:mis}.}\label{fig:signal}
+\end{figure}
+
+\subsection{How many bits are really there}
+Neighbouring bits are dependent, so $N$ bits carry less evidence than $N$ coin flips.
+\begin{theorem}[Effective bits]\label{thm:neff}
+Let $X,Y$ be independent centred Gaussian vectors in $\mathbb R^N$ with the same correlation matrix $(r_{ij})$. Let $A=\frac1N\sum_i \sgn X_i\sgn Y_i$. Then $\E A=0$ and
+\begin{equation}
+\Var A=\frac1{N_{\rm eff}},\qquad N_{\rm eff}=\frac{N^2}{\sum_{i,j}\kappa_{ij}^2},\qquad \kappa_{ij}=\frac2\pi\arcsin r_{ij}.
+\end{equation}
+\end{theorem}
+\begin{proof}
+By Theorem~\ref{thm:flip}, $\E[\sgn X_i\sgn X_j]=1-\frac2\pi\arccos r_{ij}=\kappa_{ij}$. By independence of $X$ and $Y$, $\E[\sgn X_i\sgn Y_i\sgn X_j\sgn Y_j]=\kappa_{ij}^2$, and $\E[\sgn X_i\sgn Y_i]=0$. Sum over $i,j$.
+\end{proof}
+\begin{corollary}\label{cor:white}
+If the energies $E_{t,k}$ are independent and identically distributed Gaussian variables and $\ell=1$, then, ignoring the edges of the array, $N_{\rm eff}/N=\bigl(1+\tfrac49+4(\tfrac2\pi\arcsin\tfrac14)^2\bigr)^{-1}=.646$.
+\end{corollary}
+\begin{proof}
+From \eqref{eq:margin}, a margin has correlation $-\frac12$ with its two band neighbours and its two time neighbours, $\frac14$ with its four diagonal neighbours and $0$ with the others. Also $\kappa(\frac12)^2=\frac19$.
+\end{proof}
+Even perfect noise loses a third of the bits, because the differences overlap. With 32 bands the edges, which have fewer neighbours, raise the value to $.650$. Simulation gives $.659$, within sampling error. On unrelated synthetic soundtracks we measure 12.4 effective bits per frame of 32 for the reference setting and 19.3 for the short one. The short window has more bits, but they are more fragile.
+
+\section{What can be detected}\label{sec:detect}
+
+Searching a segment means testing $M$ alignments. Take $N$ agreement bits for each. On a true alignment a bit disagrees with probability $p<\frac12$, elsewhere with probability $\frac12$. Let $\KL xy=x\log\frac xy+(1-x)\log\frac{1-x}{1-y}$.
+
+\begin{theorem}[Sufficient length]\label{thm:upper}
+Let $p<\tau<\frac12$ and accept an alignment when its fraction of disagreements is at most $\tau$. If bits are independent within each alignment and
+\begin{equation}\label{eq:upper}
+N\ge\max\Bigl\{\frac{\log(M/\alpha)}{\KL{\tau}{\frac12}},\ \frac{\log(1/\beta)}{\KL{\tau}{p}}\Bigr\},
+\end{equation}
+then the probability of any false acceptance is at most $\alpha$ and that of missing the true alignment at most $\beta$.
+\end{theorem}
+\begin{proof}
+Chernoff's bound gives $e^{-N\KL{\tau}{1/2}}$ for one false alignment and $e^{-N\KL{\tau}{p}}$ for the miss. The union bound over $M$ alignments needs no independence between them.
+\end{proof}
+
+The logarithm of $M$ cannot be avoided, by any algorithm. The next statement concerns the actual alignment problem, in which all alignments reuse the same two sequences.
+\begin{theorem}[Necessary length]\label{thm:lower}
+Let $x,y$ be two sequences of fair independent bits. Under $H_0$ they are independent. Under $H_d$, for one of $M$ distinct offsets $d$, a window of $N$ bits satisfies $y_{t+d}=x_t\oplus\varepsilon_t$ with independent $\P(\varepsilon_t=1)=p$. If a test has worst-case error probabilities of the two kinds that sum to at most $e<1$, then
+\begin{equation}\label{eq:lower}
+N\ge\frac{\log\bigl(1+4M(1-e)^2\bigr)}{\log\bigl(1+(1-2p)^2\bigr)} .
+\end{equation}
+\end{theorem}
+\begin{proof}
+Put $c=1-2p$ and $\chi^d_t=(-1)^{x_t+y_{t+d}}$. The likelihood ratio of $H_d$ to $H_0$ is $L_d=\prod_{t\in I_d}(1+c\chi^d_t)$. Under $H_0$, $\E L_d^2=(1+c^2)^N$. For $d\ne d'$, expand $L_dL_{d'}$ into products of characters. Each product corresponds to a set of edges $x_t\,\text{--}\,y_{t+d}$ and $x_t\,\text{--}\,y_{t+d'}$ in a bipartite graph, and has zero expectation unless every vertex has even degree. A vertex has at most one edge of each kind, so a nonempty even set would contain a cycle whose edges alternate between the two kinds. Two consecutive edges shift the index of $x$ by $d-d'\ne0$, always in the same direction, so no cycle closes. Hence $\E L_dL_{d'}=1$. For the mixture $\bar L=\frac1M\sum_dL_d$,
+\[
+\chi^2:=\E\bar L^2-1=\frac{(1+c^2)^N-1}{M}.
+\]
+The sum of errors is at least $1-\mathrm{TV}\ge1-\frac12\sqrt{\chi^2}$. Requiring this to be at most $e$ gives \eqref{eq:lower}.
+\end{proof}
+The proof is unchanged with several independent bits per frame, one graph per band. Both bounds grow like $\log M$ and, for $p$ near $\frac12$, like $(1-2p)^{-2}$. Table~\ref{tab:detect} compares them with the exact risk of a scan with $M=10^9$ independent alignments and the best threshold. The sufficient length exceeds the exact one by about 25\%. The necessary length is 2.7 to 3.7 times smaller than the exact one; part of this gap is a known weakness of the $\chi^2$ argument.
+
+\begin{table}[t]\centering\small
+\caption{Bits needed for a total error of $1\%$ with $M=10^9$ alignments, rounded up. The last row uses $\alpha=\beta=.005$.}\label{tab:detect}
+\begin{tabular}{lrrr}\toprule
+Flip probability $p$ & .15 & .25 & .35\\\midrule
+Necessary, any method (Theorem~\ref{thm:lower}) & 56 & 99 & 257\\
+Exact, threshold scan & 149 & 323 & 943\\
+Sufficient (Theorem~\ref{thm:upper}) & 186 & 403 & 1184\\\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{proposition}[Usable frames of a clip]\label{prop:usable}
+A shared clip of duration $d\ge W+\ell h$ contains at least $\lfloor (d-W-\ell h)/h\rfloor$ frames whose fingerprint depends on the clip alone.
+\end{proposition}
+\begin{proof}
+Frame $t$ depends on $[(t-\ell)h,\,th+W]$, of length $W+\ell h$. The admissible $t$ fill an interval of length $(d-W-\ell h)/h$ in units of frames, which contains at least the integer part of that many integers.
+\end{proof}
+The reference setting loses $W+\ell h=.91$~s per clip. This is nothing for an opening and half of a two-second recap clip. Recaps are thus the hard case, and Section~\ref{sec:recap} returns to them.
+
+\section{The index}\label{sec:index}
+Comparing all alignments of two episodes costs the product of their lengths. An index avoids this. The 32 bits are split into two words of $w=16$ bits. All frames of the season are stored in two tables addressed by the word. A query frame collides with a reference frame if they share a word, and each collision votes for its offset.
+
+\begin{proposition}[Work]\label{prop:work}
+If words of two unrelated episodes with $n$ and $m$ frames have marginal laws $\pi$ and $\pi'$, one table produces $nm\sum_u\pi_u\pi'_u$ expected collisions. Averaged over all relabellings of the words of one episode, this number is $nm2^{-w}$.
+\end{proposition}
+\begin{proof}
+Linearity of expectation. Averaging over permutations replaces $\pi'_u$ by $2^{-w}$.
+\end{proof}
+On synthetic soundtracks the measured rate is 3.8 and 3.1 times $2^{-16}$ for the two tables: words are not uniform, and collisions cost three to four times the ideal value, which remains small. A cap of 64 postings per episode and word bounds the work when one word is very frequent. Digital silence needs a separate rule. All its margins are zero, so any two silent frames agree on all 32 bits, and a few seconds of silence at different places of unrelated episodes would give perfect copies. A frame whose margins all vanish is therefore marked silent. It has no word in the index, and it agrees with any frame on half of the bits, which is evidence against a copy. The mark costs no storage: the two weakest positions of a word always differ, so equal positions are free to encode it.
+
+\begin{theorem}[Best probes]\label{thm:probe}
+Given the margins of a query frame, let its bits flip independently with probabilities $q_i<\frac12$ that decrease with $|m_i|$. The probability that the reference word differs exactly on the set $F$ is proportional to $\prod_{i\in F}q_i/(1-q_i)$. Hence the unmodified word is the best probe, and among the words at distance one the best probes flip the bits with the smallest margins.
+\end{theorem}
+\begin{proof}
+The probability is $\prod_{i\notin F}(1-q_i)\prod_{i\in F}q_i=\prod_i(1-q_i)\prod_{i\in F}\frac{q_i}{1-q_i}$. Each factor is below one and increases with $q_i$.
+\end{proof}
+Without probes and with equal independent flips, a word survives with probability $(1-p)^{16}$. If $p$ varies between frames, Jensen's inequality makes the true recall larger than this value at the mean of $p$. Figure~\ref{fig:words} confirms it and shows that two probes per word recover much of the loss for three times the lookups. At $p=.054$ two probes give a recall of $.67$ per word, at $p=.117$ they give $.41$, and at $p=.183$ and $.222$ only $.22$ and $.14$.
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}
+\begin{axis}[title={Recall of one word lookup},xlabel={flip probability $p$},ylabel={recall},ymin=0,ymax=.85,xmin=.03,xmax=.35,xtick={.05,.1,.15,.2,.25,.3,.35},
+ xticklabel style={/pgf/number format/fixed}]
+\addplot[blue1,mark=*] table[x=p,y=probe2]{data/words.dat};\addlegendentry{two probes}
+\addplot[orange1,mark=square*] table[x=p,y=probe0]{data/words.dat};\addlegendentry{no probe}
+\addplot[muted,dashed] table[x=p,y=law]{data/words.dat};\addlegendentry{$(1-p)^{16}$}
+\end{axis}
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+\begin{axis}[title={Error of a segment end point},xlabel={$k$ (frames)},ylabel={$\P(|\hat e-e|\ge k)$},ymode=log,ymin=1e-5,ymax=1.5,xmin=1,xmax=12,legend pos=south west]
+\addplot[blue1,mark=*,restrict x to domain=1:12] table[x=k,y=tail]{data/boundary12.dat};\addlegendentry{12 bits, simulated}
+\addplot[blue1,dashed] table[x=k,y=bound]{data/boundary12.dat};\addlegendentry{12 bits, bound}
+\addplot[orange1,mark=square*,restrict x to domain=1:12] table[x=k,y=tail]{data/boundary4.dat};\addlegendentry{4 bits, simulated}
+\end{axis}
+\end{tikzpicture}
+\caption{Left: index lookups (Theorem~\ref{thm:probe}). Right: end points at $p=.25$ (Theorem~\ref{thm:edge}). The bound for 4 bits exceeds one on this range.}\label{fig:words}
+\end{figure}
+
+\rulebox{Two tables, two probes. Count votes per offset in tiles of 30 frames, overlapping by half. Pass an offset to the next stage from 6 votes. Votes only select work; they never decide that a segment exists.}
+
+\section{From frame scores to segments}\label{sec:segment}
+Fix one offset. Frame $t$ has $u_t$ agreements out of $f=32$ and the log likelihood ratio
+\begin{equation}\label{eq:score}
+z_t=u_t\log\bigl(2(1-p_1)\bigr)+(f-u_t)\log(2p_1),
+\end{equation}
+with design value $p_1=.25$. Its drift is positive when the true flip probability is below $\log(2-2p_1)/\log(1/p_1-1)=.369$, so the design tolerates copies much worse than $p_1$.
+
+\subsection{One penalty instead of many thresholds}
+Practical detectors stack rules: minimum density, maximum gap, closing, hysteresis, minimum length. We replace them by one optimization. For scores $s_t$ and a penalty $\lambda>0$, choose disjoint, non-adjacent runs $I_1,\dots,I_R$ that maximize
+\begin{equation}\label{eq:seg}
+\sum_{r=1}^{R}s(I_r)-\lambda R,\qquad s(I)=\sum_{t\in I}s_t .
+\end{equation}
+
+\begin{theorem}[Segments]\label{thm:seg}
+A maximizer of \eqref{eq:seg} is computed in linear time by a two-state recursion, and every maximizer satisfies:
+\begin{enumerate}[label=(\roman*)]
+\item each run has score at least $\lambda$;
+\item each gap between consecutive runs has score at most $-\lambda$;
+\item every prefix and suffix of a run has nonnegative score, and every inner part has score at least $-\lambda$.
+\end{enumerate}
+In particular a dropout inside a segment is bridged if its loss is below $\lambda$ and splits the segment if its loss exceeds $\lambda$, provided the parts on both sides are kept.
+\end{theorem}
+\begin{proof}
+Let $A_t$ and $B_t$ be the best values up to $t$ with frame $t$ outside and inside a run. Then $A_t=\max(A_{t-1},B_{t-1})$ and $B_t=s_t+\max(B_{t-1},A_{t-1}-\lambda)$, which gives the algorithm. The properties follow from exchanges that cannot improve a maximizer. Deleting a run changes the value by $\lambda-s(I)\le0$. Filling a gap changes it by $s(\text{gap})+\lambda\le0$. Removing a proper prefix or suffix $J$ changes it by $-s(J)\le0$. Removing an inner part $J$ splits a run and changes it by $-s(J)-\lambda\le0$.
+\end{proof}
+The same maximizer is the most probable path of a two-state hidden Markov model. If a run is entered with probability $\epsilon$ and left with probability $\epsilon'$ at each frame, a run of $L$ frames multiplies the prior of the path by
+\[
+\frac{\epsilon}{1-\epsilon}\cdot\frac{\epsilon'}{1-\epsilon'}\cdot\Bigl(\frac{1-\epsilon'}{1-\epsilon}\Bigr)^{L}.
+\]
+Hence $\lambda$ is the negative logarithm of the product of the two odds, and $s_t$ is the log likelihood ratio of frame $t$ plus the constant $\log\frac{1-\epsilon'}{1-\epsilon}$, which vanishes only when $\epsilon=\epsilon'$. What remains is to choose $\lambda$.
+
+\begin{theorem}[False segments]\label{thm:false}
+Let $s_1,\dots,s_n$ be independent with $\E e^{s_t}\le1$. The probability that \eqref{eq:seg} returns any run is at most $ne^{-\lambda}$. With $T$ frames in a season, $\varphi$ query phases and all pairs of frames as possible starts, the penalty
+\begin{equation}\label{eq:lambda}
+\lambda=\log\frac{\varphi T^2}{2\alpha}
+\end{equation}
+bounds the probability of any false segment in the season by $\alpha$. Here a false segment is a run made only of frames that satisfy the assumption.
+\end{theorem}
+\begin{proof}
+By Theorem~\ref{thm:seg}(i) a returned run $(u,v]$ has $s(u,v]\ge\lambda$. For fixed $u$, $v\mapsto e^{s(u,v]}$ is a nonnegative supermartingale started at one, and Ville's inequality \cite{ville} bounds the probability that it ever reaches $e^\lambda$ by $e^{-\lambda}$. Take the union over starts, at most $n$ on one alignment and at most $\varphi T^2/2$ over all pairs and phases. At the first phase, $(i,j)$ at offset $d$ and $(j,i)$ at offset $-d$ have the same scores and are one event. The bound holds for one analysis of the season, not for the sequence of analyses made as files arrive.
+\end{proof}
+Under the null with independent fair bits, $\E e^{z_t}=1$ by construction, for every $p_1$. Bits are not independent, however, so the raw scores are too confident.
+
+\begin{proposition}[Tempering]\label{prop:temper}
+Suppose that under the null the sums of $z$ over disjoint blocks of $B$ frames are independent and Gaussian with mean $-\mu<0$ and variance $\sigma^2$. Then $\E e^{\eta z(\text{block})}\le1$ if and only if $0\le\eta\le2\mu/\sigma^2$.
+\end{proposition}
+\begin{proof}
+$\log\E e^{\eta z}=-\eta\mu+\eta^2\sigma^2/2$.
+\end{proof}
+Hence the rule $s_t=\eta z_t$ with $\eta=\min(1,2\mu/\sigma^2)$, estimated on pairs of unrelated soundtracks in blocks of 5~s. With this rule Theorem~\ref{thm:false} applies at the scale of blocks; inside a block it is an approximation, so we test it. We calibrate $\eta$ on four soundtracks and count false segments on four others, over 888 alignments and 74 hours of compared audio (Table~\ref{tab:false}). Raw scores fail completely. Tempered scores respect the bound with a wide margin. The 888 alignments come from only four soundtracks and are not independent, so the table supports the rule without proving it.
+
+\begin{table}[t]\centering\small
+\caption{Alignments with a false segment, out of 888. The bound of Theorem~\ref{thm:false} is $\alpha$ per alignment.}\label{tab:false}
+\begin{tabular}{lrrrr}\toprule
+& \multicolumn{2}{c}{$W=512$ ms, $\ell=4$} & \multicolumn{2}{c}{$W=256$ ms, $\ell=2$}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+$\alpha$ (expected at most) & raw & tempered, $\eta=.368$ & raw & tempered, $\eta=.575$\\\midrule
+.01 (9) & 315 & 0 & 73 & 1\\
+.1 (89) & 675 & 1 & 295 & 5\\
+1 (888) & 870 & 11 & 681 & 33\\\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{corollary}[Shortest segment]\label{cor:short}
+At true flip probability $p$, tempered scores grow by
+$g(p)=\eta f\bigl[(1-p)\log(2-2p_1)+p\log(2p_1)\bigr]$
+per usable frame on average, so a clip reaches the penalty on average from
+$d(p)\approx W+\ell h+h\lambda/g(p)$.
+\end{corollary}
+For the synthetic season below, $\lambda=27.0$ at $\alpha=.01$ with one phase, and $27.7$ with two. With one phase the reference setting gives $d(.06)=1.6$~s, $d(.12)=1.8$~s and $d(.25)=2.7$~s.
+
+\subsection{Precision of the end points}
+\begin{theorem}[End points]\label{thm:edge}
+Let frames before the true end $e$ carry $f'$ independent bits with flip probability $p$, and frames after it fair bits. Let the start of the segment and $p$ be known, and let $\hat e$ maximize the likelihood. With $q=\bigl(\sqrt{p/2}+\sqrt{(1-p)/2}\bigr)^{f'}$,
+\begin{equation}
+\P(|\hat e-e|\ge k)\le\frac{2q^k}{1-q},\qquad \E|\hat e-e|\le\frac{2q}{(1-q)^2}.
+\end{equation}
+\end{theorem}
+\begin{proof}
+If $\hat e=e+j$ with $j\ge k$, the log likelihood ratio of the $j$ frames after $e$ is nonnegative. By Markov's inequality applied to $e^{z/2}$ this has probability at most $q^j$, since the moment of one bit is $\sum_x\sqrt{P_1(x)P_0(x)}$. Sum over $j\ge k$. The other side is symmetric. Summing the tail over $k\ge1$ gives the mean.
+\end{proof}
+The error does not grow with the length of the segment, a classical feature of change points \cite{hinkley}. Figure~\ref{fig:words} (right) shows that the decay is geometric and that the bound is loose, by a factor of about ten at $k=1$ and seventy at $k=12$ for 12 bits. With 12 bits per frame the simulated mean error is $.75$ frame. The practical limit is thus the width $W+\ell h$ of the frames that straddle the end, not the noise. Audio places an end point to about half a second. The rest must come from the picture: shot changes and black frames on both sides of the run end are candidate cuts for the decoder of Section~\ref{sec:label}.
+
+\section{Geometry of a season}\label{sec:season}
+
+\subsection{Synchronization}
+Matching episodes $i$ and $j$ measures $d_{ij}=o_j-o_i+\varepsilon_{ij}$, where $o_i$ is the onset of the opening in episode $i$. The least-squares onsets solve a linear system with the Laplacian $L$ of the graph of compared pairs.
+\begin{theorem}[Reference design]\label{thm:sync}
+Let the graph be connected with $m$ edges and let the errors be uncorrelated with variance $\sigma^2$. Then $\Var(\hat o_i-\hat o_j)=\sigma^2R_{ij}$, where $R_{ij}$ is the effective resistance of the graph with unit resistors. The mean of $R_{ij}$ over pairs is $\frac{2}{n-1}\tr L^+$, and
+\begin{equation}\label{eq:design}
+\frac{2}{n-1}\tr L^+\ \ge\ \frac{n-1}{m},
+\end{equation}
+with equality only for the complete graph.
+\end{theorem}
+\begin{proof}
+With incidence matrix $B$, $\hat o=L^+B^\top d$ has covariance $\sigma^2L^+$, and $R_{ij}=(e_i-e_j)^\top L^+(e_i-e_j)$. Since $L^+\mathbf 1=0$, $\sum_{i<j}R_{ij}=n\tr L^+$, which gives the mean. The $n-1$ nonzero eigenvalues of $L$ sum to $2m$, and the inequality between arithmetic and harmonic means gives $\tr L^+\ge(n-1)^2/(2m)$. Equality requires equal eigenvalues, that is $L=c(I-\frac1n\mathbf1\mathbf1^\top)$, the complete graph.
+\end{proof}
+The first identity is due to \cite{barooah}. Table~\ref{tab:sync} gives the consequence for ten episodes. Comparing each episode with the next one only is the worst choice. Twenty comparisons do better at distances one and three than at distances one and two.
+
+\begin{table}[t]\centering\small
+\caption{Mean variance of an onset difference for ten episodes, in units of $\sigma^2$.}\label{tab:sync}
+\begin{tabular}{lrrrr}\toprule
+Pairs compared & edges & exact & simulated & lower bound \eqref{eq:design}\\\midrule
+Next episode & 9 & 3.67 & 3.68 & 1.00\\
+Distance 1, cyclic & 10 & 1.83 & 1.81 & .90\\
+Distances 1, 2, cyclic & 20 & .557 & .555 & .450\\
+Distances 1, 3, cyclic & 20 & .502 & .493 & .450\\
+Distances 1, 3, 4, cyclic & 30 & .318 & .321 & .300\\
+All pairs & 45 & .200 & .201 & .200\\\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{proposition}[What averaging cannot fix]\label{prop:node}
+If the error comes from the episodes, $\varepsilon_{ij}=\zeta_j-\zeta_i$, then $\hat o_j-\hat o_i=o_j-o_i+\zeta_j-\zeta_i$ for every connected graph.
+\end{proposition}
+\begin{proof}
+The vector $o+\zeta$ fits all measurements exactly.
+\end{proof}
+More references reduce matching noise, not a different mix or a shortened theme in one episode. Such cases show as inconsistent run lengths, not as residuals.
+
+\paragraph{Outliers.} A wrong pair breaks the identity $d_{ij}+d_{jk}+d_{ki}=0$ around triangles. Triangles are not enough: the design with cyclic distances 1 and 3 has none when $n$ is even or $n>9$, since three odd steps cannot add up to zero or to $\pm n$. We therefore also use cycles of four, and keep a pair when at least one cycle of length three or four through it closes within two frames. The parallelograms $i,i+1,i+4,i+3$ matter here. With the cycles $i,i+1,i+2,i+3$ alone, each pair at distance 3 has a single test, and one wrong pair at distance 1 would reject three correct ones. With all cycles of four, enumeration for $7\le n\le12$ shows that with exact offsets a single wrong pair is always rejected and no correct pair is lost, in this design and in the complete graph.
+
+Two wrong pairs with equal or opposite errors can close a cycle together, and this is not exotic, because a theme that resembles itself produces the same wrong offset several times. Cycles are therefore only a first filter. The kept pairs are synchronized, the pair with the largest residual is removed, and this is repeated until all residuals are within two frames. For the complete graph on eight episodes, enumeration of all 378 choices of two wrong pairs, with equal, opposite and unrelated errors, always ends with exactly these two pairs removed. An error of two or three frames can survive and moves an onset by a fraction of a frame. The connected components of the remaining pairs are the variants of the opening: a season whose opening changes gives two components, not errors. With two episodes no cycle exists, and with three a single missing pair is enough to leave the season undecided. When a pair has several runs on the same block, the one with the highest score gives $d_{ij}$. With an index holding the whole season, all pairs cost little, and the complete graph is the default.
+
+\paragraph{Support.} For each frame let $c(t)$ be the number of other episodes matched at $t$. Openings and credits have large $c$ and one offset per reference. If a fraction $\pi$ of episodes shares the opening and each comparison succeeds independently with probability $\beta$, then $r$ references find it with probability $1-(1-\pi\beta)^r$. This is why a new season with a single episode must stay undecided or use the previous season.
+
+\subsection{Recaps}\label{sec:recap}
+A recap is a different object. It is a chain of clips, most of them of one to ten seconds, taken from several places of \emph{earlier} episodes, in general with new music underneath. Its signature is a dense group of short runs whose offsets change from clip to clip and whose sources lie in the past. The same clips seen from the source episode are single runs in the middle of a story. They must never be proposed.
+Runs are sorted by three facts: their length, the number of other episodes they match, and the direction of time.
+\rulebox{A run covered by runs of at least 10~s with at least two other episodes is a \emph{block}. A long run with one other episode is \emph{neutral}, and so is a short run found in at least half of the other episodes. Any other run is \emph{recap} evidence if its reference is an earlier episode, neutral if another run links the same place to an earlier episode, and otherwise a \emph{source}. Sort the runs of all query phases together.}
+The rule states what repetition proves and nothing more. A block is an opening, credits, a title card with its own sound or a piece of score used several times, and only the labelling stage can tell which. It does not ask for a majority of the season: an earlier version did, and lost every opening of a season whose opening changes half way. A long run with a single other episode may be the first return of a new opening or a long clip, and a short run seen everywhere may be a jingle or a famous clip, so neither is used. A season of two episodes yields no block at all, in line with the remark on support.
+
+Two roles are weak evidence only. A preview at the end of an episode matches the \emph{next} one, so it looks like a source, and the original scene in the next episode looks like a recap. A clip whose original was missed, or comes from the previous season, also looks like a source when a later recap reuses it. The labelling stage must therefore weigh both roles by the position in the episode, and by the density of short runs for recaps.
+
+On the synthetic season (Section~\ref{sec:check}), which contains none of these traps, every run receives the right role with one, two and four phases. A second phase is compared with earlier episodes only. Once the query is shifted, $(i,j)$ and $(j,i)$ are different tests, and using both would exceed the $\varphi T^2/2$ starts counted in Theorem~\ref{thm:false}. At the first phase they are the same test, but the probes apply to the query, so both directions vote and each selected alignment is segmented once. This recovers two more clips than one direction.
+
+Combining Proposition~\ref{prop:usable} with the lookup recall explains which clips are found. In one direction, a clip with $\nu$ usable frames receives about $2\nu R$ votes, with $R$ the recall per word, and needs 6. For a clip of 2~s at the worst grid offset the reference setting has $\nu=10$ and $R\approx.41$, or 8 votes. The short setting has $\nu=15$, but $p=.20$ and $R\approx.18$, or 5 votes. Two query phases halve the worst offset and raise $R$ to about $.67$, or 13 votes. A shorter window is thus the wrong remedy and a second phase the right one. Table~\ref{tab:recap} confirms both predictions. We had expected the opposite for the window before running the experiment.
+
+\begin{table}[t]\centering\small
+\caption{Recap clips found in the synthetic season, by duration. Each row uses the penalty \eqref{eq:lambda} for its number of phases. Time is single-thread matching, with the fingerprints of the extra phases, here taken over whole episodes and not only their first ten minutes.}\label{tab:recap}
+\begin{tabular}{llrrrrrr}\toprule
+Window & phases & 1.5--2.5 s & 2.5--3.5 s & 3.5--6 s & all & false runs & time (s)\\\midrule
+512 ms & 1 & 7/13 & 5/5 & 18/18 & 30/36 & 0 & 4\\
+512 ms & 2 & 10/13 & 5/5 & 18/18 & 33/36 & 0 & 15\\
+512 ms & 4 & 10/13 & 5/5 & 18/18 & 33/36 & 0 & 33\\
+256 ms & 1 & 2/13 & 5/5 & 12/18 & 19/36 & 0 & 2\\
+256 ms & 2 & 4/13 & 5/5 & 15/18 & 24/36 & 0 & 7\\
+256 ms & 4 & 4/13 & 5/5 & 17/18 & 26/36 & 0 & 18\\\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Credits in the picture}\label{sec:picture}
+Sound proposes nothing when the music of the credits changes with each episode. The picture then has to find the credits alone. Decoding twelve minutes in full costs more than everything else together, so the first pass decodes only the key frames, which need no other frame. In our files their median spacing is 1.5 to 5.2~s, depending on the series.
+
+\paragraph{Classes.} Each picture is reduced to $320\times180$ grey levels. Let $\ell$ be its median, $q$ the excess over $\ell$ of the brightest $.05\%$ of its pixels, and call \emph{ink} the pixels above $\ell+\max(10,.4q)$. A picture with $\ell>30$ is \emph{story}. Among the others, it is \emph{black} if fewer than $.05\%$ of its pixels exceed $\ell+10$. It is a \emph{card} if two conditions hold, and story if not:
+\begin{enumerate}[label=(\roman*)]
+\item the ink is thin: along the rows it has more than $.35$ transition per ink pixel;
+\item there is almost no grey: at most 3 pixels per ink pixel are farther than 2 levels from $\ell$ without being ink.
+\end{enumerate}
+The second condition separates text from night scenes. A lamp or a lit window satisfies the first, but light spreads around it, while the surroundings of a letter are flat.
+
+\paragraph{Run.} A run starts and ends with a card and never holds two story pictures between consecutive cards. Keep the run with most cards, at least two. One isolated story picture is allowed because a studio logo often stands between two cards. If the key frames hold no run, the last minute is decoded in full and the rule is applied to one picture in twelve.
+
+\paragraph{Scenes between cards.} A scene can hide between two key pictures. Take each pair of consecutive cards of the run. If they are more than $\kappa=10.5$~s apart with no key picture between them, first decode only the frames that are not predicted in both directions, at about a sixth of the cost. Decode every frame from one card to the other in three cases: a key picture lies between them, one of these few frames is story, or two known pictures are still more than $\kappa$ apart. If story is on screen for $\sigma=8$~s or more in total, cut the run there. Keep the part with most cards. If each part is a single card, nothing is proposed. In our files the longest story inside true credits is an animated logo of $5.0$~s.
+
+\paragraph{Refinement.} Decode every frame between the last story picture before the run and its first black picture or card. The credits start after the last story frame of that interval. If a black picture comes before the first card, decode also every frame between the two. If story lasts $\sigma$ or more there in total, the credits start after the last story frame instead. Then decode every frame from the last card to the next key picture, or to the end of the file. The credits end before the first story that lasts $.2$~s or reaches the last of these frames. A shorter one is a fade between two cards.
+
+\begin{proposition}[Scenes inside or after the credits]\label{prop:scene}
+Suppose that every picture used, key frames included, is classified correctly. Let $[s,e)$ be the interval returned from key frames.
+\begin{enumerate}[label=(\roman*)]
+\item No scene that shows story for more than $\kappa$ in a row lies between two cards of $[s,e)$.
+\item After the last card, $[s,e)$ contains less than $.2$~s of story in a row.
+\item If the picture goes from story to credits once between the two key pictures that enclose the start, $s$ is exact to one frame.
+\item Between $s$ and the first card known, story is on screen for less than $\sigma$ in total.
+\end{enumerate}
+\end{proposition}
+\begin{proof}
+(i) Let the scene lie between the consecutive cards at $c<c'$. If a key picture lies between them, the gap is decoded. If not, $c'-c>\kappa$. Either two known pictures are more than $\kappa$ apart and the gap is decoded, or a known picture falls in the story, since it lasts more than $\kappa$, and the gap is decoded too. The total of story found is more than $\kappa>\sigma$, and the run is cut. (ii) All frames from the last card to the next key picture are decoded, and $e$ is at most the start of the first story of $.2$~s among them. If there is none, $e$ is the time of that key picture. (iii) All frames up to the change are story and none after it is, so the last story frame marks the change. (iv) If the run starts with a card, $s$ follows the last story frame before it. If it starts with black pictures, all frames from the first of them to the first card are decoded, and either the story there totals less than $\sigma$, or $s$ is moved after the last of it. No story lies between $s$ and the first black picture, by the choice of $s$.
+\end{proof}
+\noindent The statement needs no hypothesis on the spacing of key frames, which reaches 31~s in our files. Black may surround a scene, but in (i) it must not cut it into pieces of $\kappa$ or less. It leaves out shorter scenes, which are cut only if a known picture falls in them and they show $\sigma$ of story, and pictures classified wrongly. Point (iii) needs a key picture before the run. If the run opens the twelve minutes, or the last minute when that is all that was read, the start is not refined. The run is also chosen before the cut, so a long run that is then cut can hide a better one. We have not met this case.
+
+\paragraph{With sound.} The two sources fail in different places, so either may propose credits. When both do, the start read in the picture is kept. It is more precise: in 68 of the 74 episodes where both speak, the block of sound starts from 1.9~s before the cut to 8.6~s after it. In one it starts 22.8~s after, and in the five of \emph{WandaVision} 70 to 105~s before. If the block starts more than 10~s before the first card, the credits \emph{may} have begun over pictures. It may also be that the theme begins under the last scene. By Proposition~\ref{prop:ident} repetition cannot tell these cases apart, so the engine keeps the first card and records the earlier start as a second offer, for a button and never for an automatic skip. Without cards, a block proposes credits only if it lasts 20 to 180~s and ends in the last three minutes of the file.
+\rulebox{Openings and recaps: sound proposes, the picture confirms and corrects the ends. End credits: sound or picture may propose. Sound never moves the start of the credits earlier by itself. Evidence from one source alone must lower $g$, which the prototype does not compute.}
+
+\section{Recaps in the words}\label{sec:words}
+The music laid under a recap is new, and hides many clips from the fingerprint. The words are not. A recap replays lines that an earlier episode has already said, so the subtitles give a second witness that does not depend on the first.
+
+\paragraph{Lines already said.} Split each line into groups of four consecutive words. A group is \emph{common} if more than $\max(4,\lfloor Q/2\rfloor)$ of the $Q$ episodes say it: a catch phrase, a song, an opening narration. Keep the lines of at least four words of which half the groups are not common. Such a line is \emph{old}, $o_i=1$, if at least half of these groups were said in an earlier episode. When subtitles are stored as pictures, no character is recognized: each connected column of ink is a shape, equal shapes have equal numbers, and twelve shapes in a row play the part of four words. This needs the same font throughout, which holds inside one release.
+
+\paragraph{One interval again.} Let $r=.6$ be the chance that a line of a recap is old and $s=.02$ the same chance in story. Line $i$ has the score
+\[w_i=o_i\log\frac rs+(1-o_i)\log\frac{1-r}{1-s},\]
+that is $3.40$ or $-.90$. Among the $n$ lines of the first five minutes, take the interval $I$ with the largest $S(I)=\sum_{i\in I}w_i$, and accept it if $S(I)\ge\lambda_n=\log\bigl(n^2/2\alpha\bigr)$.
+\begin{proposition}[False recaps]\label{prop:words}
+If the $o_i$ are independent with $\P(o_i=1)\le s$ in an episode without recap, an interval is accepted with probability at most $(1+1/n)\,\alpha$.
+\end{proposition}
+\begin{proof}
+The score $e^{w_i}$ increases with $o_i$, so $\E e^{w_i}\le s\,\frac rs+(1-s)\frac{1-r}{1-s}=1$, and $\E e^{S(I)}\le1$ by independence. By Markov's inequality $\P(S(I)\ge\lambda_n)\le e^{-\lambda_n}=2\alpha/n^2$. There are $n(n+1)/2$ intervals.
+\end{proof}
+\noindent This is the segmentation of Section~\ref{sec:segment} with lines in place of frames. Repeated dialogue inside one scene breaks independence, and $s$ is a choice: a series that quotes itself more often needs a larger one. Two more marks enter the sum, outside the proposition. A clip matched by sound where no old line stands counts as one old line. An announcement such as ``Previously on'' adds $\log1000$, and if it lies in the interval, or at most 15~s before, the recap starts there.
+
+\paragraph{The season before.} The first episode of a season has no earlier episode in its folder, yet its recap is often the longest of all, since it sums up a whole season. The words of the season before are therefore read too, without its sound or picture, and common groups are removed there by the same rule.
+
+\paragraph{The end of a recap.} The last old line ends before the recap does: a clip often closes on a look or a sound. When a recap is followed by a fade to black, the fade is the real border.
+\begin{remark}[Where to land in the dark]\label{rem:dark}
+Let the picture be black on $[a,b]$, and let the true border be any point of it. The landing point $x$ whose largest error is least is $x=(a+b)/2$, with error at most $(b-a)/2$. It is also the point farthest from both scenes, so a player that seeks slightly early or late still shows neither.
+\end{remark}
+\rulebox{Decode every frame from 4~s before the end of the last line to 15~s after it, or to the opening if it comes first. The recap ends in the middle of the longest black passage, if it lasts $.8$~s or more, and otherwise with the last line.}
+
+\paragraph{A weak end.} One line can be old by accident, just after the recap. Let the \emph{sure} end be the end of $I$ without its last marks, those worth at most two old lines in all. If no black passage stands at the place above, search it backwards, down to 4~s before the sure end. A black passage at the usual place always wins, so a good end is never moved.
+
+\paragraph{The start of an opening.} Two silences are identical, so repetition runs over the silence that precedes a theme and starts too early in the episodes where this silence is long. The opening starts with the first tenth of a second above $-60$~dB.
+
+\paragraph{Titles seen once.} A first episode may replace the opening by a few cards that no other episode repeats. One of them is often known all the same: the card of the network, shown just before the opening in the others. If two other episodes show it (correlation of at least $.9$) in the first minute of an episode without opening nor recap, and if nothing is said before its end, the titles run from the first picture to the last card, and stop at the first scene of 2~s.
+
+\section{Titles drawn over the story}\label{sec:overlay}
+Some series have no opening at all. A cold open runs, then the name of the series is drawn for a few seconds over the scene, always with the same letters at the same place. The music changes, the scene changes, and no card is shown. Everything used so far is blind to it: what repeats is neither the sound nor the picture, but the outline of the letters.
+
+\paragraph{Outlines without a sign.} Let $u$ be a small grey picture and $g=\partial_xu+i\,\partial_yu$ its gradient, written as a complex number. Put $z=g^2/|g|^2$ where $|g|$ passes a small threshold and $z=0$ elsewhere.
+\begin{proposition}[Contrast does not matter]\label{prop:outline}
+If near a point $u=v+c\,\chi$ with $v$ constant, $c\ne0$ and $\chi$ the shape of a letter, then $z$ depends neither on $v$ nor on $c$, nor on its sign, as long as $|c\nabla\chi|$ passes the threshold.
+\end{proposition}
+\begin{proof}
+There $g=c\,(\partial_x\chi+i\partial_y\chi)$, and $c^2/|c|^2=1$.
+\end{proof}
+\noindent Red letters are light on a night scene and dark on a sky. The square makes both the same. A plain correlation of pictures would add the first and subtract the second.
+
+\paragraph{Straight lines.} The side of a door, a post or the edge of the frame also gives strong outlines at common places. Letters differ from them by one property: within a small zone they turn in all directions. Let $\langle\cdot\rangle$ be the mean over the zone of 11 cells around a point, and
+\[\tau=1-\frac{|\langle z\rangle|}{\langle|z|\rangle}\in[0,1].\]
+Along a straight line all the $z$ are equal and $\tau=0$; where horizontal and vertical strokes balance, their squares are $-1$ and $1$ and $\tau=1$. Each $z$ is multiplied by $\min(1,\max(0,(\tau-.35)/.3))$.
+
+\paragraph{Learning the drawing.} A few pictures per episode are enough, those that the coder does not predict in both directions: one every two or three seconds, for about a sixth of the cost of all. For two episodes $a,b$, take the pairs of pictures with the largest agreement $\Re\langle z_a,\bar z_b\rangle$, relative to the outlines they have. Each pair proposes a drawing $D$, the cells where both agree. The likeness of a picture to it is
+\[\ell(D,z)=\frac1{|D|}\sum_{x\in D}\Re\bigl(z(x)\,\overline{D(x)}\bigr)\in[-1,1].\]
+The drawing kept is the one found in most episodes, three at least. It is then averaged over the episodes that show it, which removes what the scenes added.
+
+\begin{proposition}[Chance likeness]\label{prop:chance}
+Let $D$ be fixed with $m$ cells. If a picture that does not show it has independent $z(x)$ on $D$ with $\E\,\Re(z\bar D)\le0$, then $\P(\ell\ge s)\le e^{-ms^2/2}$.
+\end{proposition}
+\begin{proof}
+Hoeffding's inequality for $m$ independent terms in $[-1,1]$.
+\end{proof}
+\noindent Neighbouring cells of a stroke are not independent, so $m$ must be read as a number of strokes, not of cells, and has to be measured (Section~\ref{sec:review}).
+
+\paragraph{Scenes that come back.} A recap shows again the pictures of earlier episodes, and one strong scene may be recalled by several. It is then a drawing common to three episodes and more.
+\begin{remark}
+Outside recaps, a scene of the story appears once, in its own episode. If each recap is cut out first, up to its end, a drawing left in three episodes is not a recalled scene.
+\end{remark}
+\noindent The order of the stages follows: words first, then titles. The same search in the first twenty seconds, before any cut, finds the card ``Previously on'', drawn on black or on the first clip. If two thirds of the episodes that show such a card have a recap in the words, it is one more announcement for the others, and since nothing precedes it, their recap starts with the first picture that is not black.
+
+\rulebox{Search titles only if fewer than half of the episodes have an opening. Learn the drawing outside recaps. Where it is missing, read all pictures in order until $\ell\ge.25$. The title lasts as long as $\ell$ stays above half of its peak.}
+
+\section{Labelling a whole episode}\label{sec:label}
+Runs say what repeats. Roles depend on the whole episode: a recap comes before the opening, a cold open may stand between them, a scene may follow the credits. We label all seconds jointly with
+\[
+\mathcal Y=\{\text{recap, cold open, opening, body, credits, scene in credits, preview, other}\}.
+\]
+Let $0=\gamma_0<\dots<\gamma_C$ be candidate cuts: ends of runs, shot changes near them, black frames, starts and ends of text. A labelling is a sequence of segments $(\gamma_i,\gamma_j,y)$ covering the episode. Its score is
+\begin{equation}\label{eq:label}
+\sum_{\text{segments}}\Bigl[\sum_{t=\gamma_i}^{\gamma_j-1}\phi_y(t)+\log\Delta_y(\gamma_j-\gamma_i)\Bigr],
+\end{equation}
+restricted to successions allowed by a grammar $\mathcal G$, in which no role follows itself, so that each labelling is counted once. Here $\phi_y(t)$ is the evidence for role $y$ at second $t$ and $\Delta_y$ a law of durations.
+
+\begin{theorem}[Labelling]\label{thm:label}
+The best labelling and, for the distribution proportional to the exponential of \eqref{eq:label}, the posterior probability of every role at every second are computed exactly in $O(C^2|\mathcal Y|+C|\mathcal G|)$ operations after prefix sums, plus the cost of writing the output.
+\end{theorem}
+\begin{proof}
+Let $V_j(y)$ be the best score of a labelling of $[0,\gamma_j)$ whose last segment has role $y$. The segment starts at some $\gamma_i$, and what precedes only matters through its last role, so
+$V_j(y)=\max_{i<j}\{w_{ij}(y)+\max_{z:(z,y)\in\mathcal G}V_i(z)\}$, with the inner maximum replaced by the initial condition for $i=0$. Prefix sums give each weight $w_{ij}(y)$ in constant time, and the inner maxima cost $O(C|\mathcal G|)$ in total. Replacing maxima by sums of exponentials gives forward sums $F_j(y)$, and the mirrored recursion gives backward sums. Their product with $e^{w_{ij}(y)}$, divided by the total, is the posterior probability of the segment $(i,j,y)$. A second belongs to role $y$ with the sum of the probabilities of the segments that cover it, accumulated for all seconds by differences.
+\end{proof}
+With $C=100$ cuts this is negligible work. The model has few parameters: a logistic weight for each cue in $\phi$ and a histogram for each $\Delta_y$. Useful cues are the support $c(t)$, the density of short runs from earlier episodes, the density of static or scrolling text, speech activity or subtitle density, shot rate, darkness, and position from the start and from the end. Subtitles deserve emphasis. They cost almost nothing to read, and a line of an earlier episode repeated at the start of a new one is strong evidence of a recap.
+
+\rulebox{All roles compete in one decoder. No role has its own threshold. The output kept for the next stage is the posterior probability, not the best path.}
+
+\section{What to skip}\label{sec:action}
+Let $G$ be the random skippable set given all evidence, and $g(t)=\P(t\in G\mid\text{evidence})$, a sum of posterior role probabilities from Theorem~\ref{thm:label}, reduced where dialogue is present.
+
+\begin{theorem}[Action]\label{thm:action}
+With cost $a$ per second of story skipped and $b$ per skippable second not skipped, the set
+\begin{equation}\label{eq:action}
+A^\star=\Bigl\{t:\ g(t)>\frac{a}{a+b}\Bigr\}
+\end{equation}
+minimizes the expected cost over all sets, for any joint distribution of $G$. Over intervals, the minimizer is the interval of maximal sum of $(a+b)g(t)-a$, found in linear time, and it is empty when $g\le a/(a+b)$ everywhere.
+\end{theorem}
+\begin{proof}
+The expected cost of a set $A$ is $\sum_{t\in A}a(1-g(t))+\sum_{t\notin A}b\,g(t)=b\sum_tg(t)-\sum_{t\in A}\bigl((a+b)g(t)-a\bigr)$. Only the last sum depends on $A$. It is maximal when $A$ collects the positive terms, and over intervals it is a maximal subarray problem.
+\end{proof}
+The dependence between start, end and existence of the segment plays no role. No threshold on ``confidence'' and no separate margin for uncertain end points are needed, since both are contained in $g$.
+
+\begin{corollary}[End points as quantiles]\label{cor:quantile}
+If a segment exists with probability $\pi$, and then $G=[S,E)$ with all possible starts before all possible ends, the optimal cut starts at the $\frac{a}{\pi(a+b)}$ quantile of $S$ and ends at the $1-\frac{a}{\pi(a+b)}$ quantile of $E$. If $\pi\le\frac a{a+b}$, nothing is skipped.
+\end{corollary}
+\begin{proof}
+Before the ends, $g(t)=\pi\P(S\le t)$; after the starts, $g(t)=\pi\P(E>t)$. Apply \eqref{eq:action}.
+\end{proof}
+With $a/b=19$ the engine skips where $g>.95$. Table~\ref{tab:policy} simulates segments with uncertain end points and existence. When story is worth nineteen times residue, always skipping at the median end points is \emph{worse than never skipping}. The optimal rule costs 39\% less than never skipping, and 26\% less than a rule that tests only existence.
+
+\begin{table}[t]\centering\small
+\caption{Mean cost per episode in 4000 simulated cases, with $b=1$. The same cases are used in every column.}\label{tab:policy}
+\begin{tabular}{lrrr}\toprule
+Rule & $a=1$ & $a=4$ & $a=19$\\\midrule
+Never skip & 55.2 & 55.2 & 55.2\\
+Median end points, always & 7.2 & 25.2 & 115.1\\
+Median end points if $\pi>a/(a+b)$ & 7.2 & 19.5 & 45.3\\
+Theorem~\ref{thm:action} & 7.1 & 17.4 & 33.6\\
+\quad cases in which it skips & 99\% & 88\% & 55\%\\\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{A trim that does not trust the model}
+Theorem~\ref{thm:action} is optimal if $g$ is right. The last safeguard makes no such assumption. Take $k$ annotated series not used for fitting. For each, record the worst overrun $U_i$, the largest number of seconds by which a proposed skip enters story over the annotated episodes of the series, negative if there was slack. A proposal that contains an isolated protected scene, or that matches no true segment, counts as an infinite overrun, since no trim can repair it.
+\begin{theorem}[Series-level trim]\label{thm:conformal}
+If the $k$ calibration series and a new series are exchangeable, and $\hat u$ is the $\lceil(k+1)(1-\alpha)\rceil$-th smallest of $U_1,\dots,U_k$ (infinite if this rank exceeds $k$), then $\P(U_{k+1}\le\hat u)\ge1-\alpha$. Shortening each end of each skip by $\max(\hat u,0)$ then avoids story in all episodes of the new series, evaluated like the calibration series, with that probability.
+\end{theorem}
+\begin{proof}
+The rank of $U_{k+1}$ among the $k+1$ values is at most $r$ with probability at least $r/(k+1)$, ties broken at random, by exchangeability. If $U_{k+1}$ is among the $r$ smallest, it is at most the $r$-th smallest of the others.
+\end{proof}
+The guarantee covers as many episodes of the new series as were annotated in each calibration series: $U_i$ is a maximum over episodes and grows with their number. A trim calibrated on five episodes per series says nothing at level $\alpha$ about a season of twenty.
+
+The unit must be the series. Episodes of a series share their graphics and their errors. In simulation with a common effect per series, target coverage $.90$ and 9, 19 and 39 series, the rule covers $.90$ each time, and the same rule applied to pooled episodes covers only $.79$, $.80$ and $.79$.
+
+The statement also sets the price of a guarantee: a finite trim needs $k\ge1/\alpha-1$. Level $.10$ requires 9 series and level $.05$ requires 19. With five series nothing better than $\alpha=1/6$ can be claimed.
+
+\begin{proposition}[Clean audit]\label{prop:audit}
+If $m$ independent series are audited and none shows a harmful skip, the probability $\theta$ that a series shows one satisfies $\theta\le1-\delta^{1/m}$ with confidence $1-\delta$.
+\end{proposition}
+\begin{proof}
+$(1-\theta)^m<\delta$ for any larger $\theta$.
+\end{proof}
+Twenty clean series still allow $\theta=14\%$ at $95\%$ confidence. Until an audit of that size exists, the engine should offer a button and not skip on its own.
+
+\section{Cost}\label{sec:cost}
+Video dominates the budget if it is decoded in full. The cascade decodes it only in windows around candidate cuts and in the last minutes. Opening a window costs a seek and the frames between the previous key frame and the target.
+\begin{theorem}[Window merging]\label{thm:merge}
+Let opening a window cost $k$ and decoding one second of content cost $c$. Among all ways to cover given disjoint windows, the cheapest joins two consecutive windows exactly when the gap between them is at most $k/c$ (at equality both choices cost the same).
+\end{theorem}
+\begin{proof}
+An optimal cover is a union of intervals obtained by bridging a subset of gaps, since any other content is wasted. Bridging a gap $\delta$ changes the cost by $c\delta-k$, independently of the other gaps.
+\end{proof}
+Both constants are measured on the machine at installation, by timing one seek and one minute of decoding.
+
+\begin{proposition}[Reading floor]
+Audio and video are interleaved in the file. If the file is demultiplexed by reading it sequentially, extracting the audio of a file of $B$ bytes takes at least $B/v$ at throughput $v$.
+\end{proposition}
+A file of 3~GB at 150~MB/s then takes at least 20~s, however fast the processor is. The floor is not absolute: MP4 has a table of samples and Matroska blocks carry their size, so a reader can seek over the video. On hard disks the many short seeks may cost more than they save, which has to be measured. On a disk array the engine should therefore read each file once, extract audio and subtitles in the same pass, and store the fingerprint, which takes 144~kB per hour. Adding an episode to a season then costs one pass over one file. The signs alone do not allow probes or a second phase, which need the margins and the audio of the query. The engine therefore stores two more things during the same pass: the positions of the two weakest bits of each word, two bytes per frame or 72~kB per hour, and the second phase of the first ten minutes, 36~kB. An episode of one hour takes about 250~kB, and any later query gives the same words as at reading time. This matters when files arrive out of order: if episode 1 is added after episode 5, the recap of episode 5 must be queried again.
+
+\paragraph{Measurements.} On one thread of a laptop with an Intel Core Ultra 7 258V, fingerprinting takes 2.5~s per hour of audio after decoding, and matching the eight episodes of the synthetic season with each other 3.8~s. Comparing one pair at all offsets with the same bits takes .72~s with 32 bits per machine word and a population count, hence about 20~s for the 28 pairs: the index is about 5 times faster on this small season. Against the same comparison with one byte per bit, a weak reference, the ratio is 32. All programs are plain NumPy. Section~\ref{sec:real} times whole seasons of real files. On a storage device with an Intel N100 and four files at a time, the present engine takes 344 and 361~s for two seasons of twelve episodes with an opening, about 11~h each. It takes 656~s for ten episodes and 992~s for twelve in a series without opening, where the title of Section~\ref{sec:overlay} is searched in the picture.
+
+\section{End-to-end check}\label{sec:check}
+\paragraph{Data.} Eight synthetic episodes, 2.9 hours in total. Each has its own speech-like and musical soundtrack, a cold open of random length, a common opening of 45~s, with dialogue over it in two episodes, and common credits of 40~s. Episodes 3 to 8 start with six recap clips of 1.5 to 6~s from earlier episodes with new music underneath. Gains differ, noise is added, and each episode passes through FFmpeg as AAC at 128 or 96~kbit/s, AC-3 at 192 or Opus at 64. The tempering factor comes from other soundtracks.
+
+\paragraph{Results.} With one phase the index keeps 485 alignments. Segmentation returns 255 runs, each counted once per pair. They are repeated views of about 90 objects, not independent successes. Each lies, for at least half of its length, in a planted opening, credits, recap clip or source of a clip, allowing one second on each side. Being in the right place is not the same as having the right offset: 24 runs link an opening or credits to another part of the same theme, more than five frames away from the true offset. The strongest run of each pair is always the right one. All 28 pairs then pass the cycle and residual tests for the opening and for the credits, and the synchronized onsets are within .15 frame of the truth. The opening and the credits are found in 8 of 8 episodes, with support from all 7 others. Table~\ref{tab:edges} gives the end points, read as the centre of the first and last matched frames. Starts are within .17~s. Ends are early on average by .25~s and .48~s, except one end of the opening which is late by .04~s: this is mostly bias, on the safe side, and the cuts taken from the picture have to correct it. The start of the opening is early by up to .16~s, which is not on the safe side.
+
+\begin{table}[t]\centering\small
+\caption{End point errors in seconds, reference setting. Negative is early.}\label{tab:edges}
+\begin{tabular}{lrrr}\toprule
+& mean & standard deviation & largest absolute error\\\midrule
+Opening, start & $-.06$ & .06 & .16\\
+Opening, end & $-.25$ & .19 & .47\\
+Credits, start & $+.13$ & .07 & .17\\
+Credits, end & $-.48$ & .05 & .54\\\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{What this does not show.} Synthetic themes are cleaner than real ones, synthetic speech is not an actor, and the season was designed together with the method. Shared ambience, reused score, stock effects, silence and re-edited openings are absent. These tests can refute the mathematics or the code. They cannot establish accuracy on a real series. The weights of Section~\ref{sec:label} and the trim have not been fitted at all.
+
+\section{First run on real series}\label{sec:real}
+This run tests repetition in sound and the picture rule. It uses neither the joint decoder of Section~\ref{sec:label} nor the safety trim.
+
+\paragraph{Data.} Eight complete seasons, 137 episodes, 79 hours: one anime, two cartoons and five live-action dramas, in H.264, HEVC and AV1, from HD to HDR in 4K. Nothing was annotated for this run. The references are the chapters left in the files of the anime by their author, and contact sheets of the pictures around each start and each end found in the other series, inspected by eye.
+
+\paragraph{False segments.} Alignments between episodes of different series contain no common material apart from stock sounds. The tempering factor fitted on four series is $\eta=.466$, against $.368$ on synthetic sound. On 2640 alignments between the four others, the raw score gives a segment in 421 at $\alpha=.01$, and the tempered score in 2. At $\alpha=.1$ the counts are 1312 and 12, at $\alpha=1$, 2328 and 60. The bound of Theorem~\ref{thm:false} allows an expected number of at most $\alpha\times2640$, that is 26, 264 and 2640: the tempered score respects it and the raw score does not at the two levels that matter.
+
+\begin{table}[ht]\centering\small
+\caption{Episodes with a block of sound of 12 to 130~s in the first 35\% and episodes with end credits, by source. ``Credits, sound'' counts the credits supported by a block of sound, alone or with the picture. ``Late'' counts credits whose start was found after their real start by more than 2~s.}\label{tab:real}
+\begin{tabular}{lrrrrrr}\toprule
+Series & episodes & early block & credits, sound & credits, picture & either & late\\\midrule
+Attack on Titan & 25 & 25 & 25 & 0 & 25 & 0\\
+Breaking Bad & 13 & 13 & 1 & 13 & 13 & 0\\
+Mr.\ Robot & 10 & 0 & 0 & 10 & 10 & 0\\
+Prison Break & 22 & 21 & 22 & 22 & 22 & 0\\
+Rick and Morty & 10 & 8 & 9 & 10 & 10 & 0\\
+The Flash & 23 & 20 & 23 & 23 & 23 & 0\\
+The Simpsons & 25 & 20 & 14 & 24 & 24 & 7\\
+WandaVision & 9 & 9 & 5 & 9 & 9 & 9\\
+\midrule Total & 137 & 116 & 99 & 111 & 136 & 16\\\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Sound.} In the anime, the block covers the opening in all 23 episodes that have such a chapter, and the credits in 24 of 24. Its start differs from the chapter by $+.07$~s in the median for the opening, from $-1.27$ to $+.42$, and by $-.33$~s for the credits, from $-.53$ to $-.13$. The end of the credits is less good: $+1.39$~s in the median, from $-3.53$ to $+4.85$. In episodes 1 to 13 it passes the chapter by 1.4 to 4.9~s, and the skip would hide the start of the preview, since the same sound continues over the change. Credits found by sound alone therefore need a margin at their end, which must be set on other series, or the chapter itself when the file has one. For the opening, the end is 5.8~s after the chapter, because the title card that follows has the same music each time. Repetition cannot see that, as Proposition~\ref{prop:ident} says. An early block is not always an opening. In \emph{The Flash} it joins the first narration to the start of the recap, in \emph{WandaVision} it is the logo of the studio, and in two episodes of \emph{Prison Break} the prototype, which takes the longest early block, prefers 36~s shared by the start of these episodes to the true opening, which it has also found. \emph{Mr.\ Robot} has no early block, and its title music does change. Sound alone gives the place; the role needs the picture.
+
+\paragraph{Picture.} The rule finds credits in 111 of the 112 live-action and cartoon episodes. It finds none in the 25 episodes of the anime, whose credits are drawn, and where sound finds them all. In 95 of the 111 the start is the first picture of the credits. In 7 episodes of \emph{The Simpsons} it is late, by 5 to 37~s, because the first names are written over the story. In all 9 episodes of \emph{WandaVision} it is late by one to three minutes, because the credits begin with an animation. In 5 of them the block of sound marks the start of this animation, and it is recorded as a second offer. In the last 3 a scene separates the animation from the cards. The missing episode of \emph{The Simpsons} has all its credits over a landscape. Late starts are residue, not lost story.
+
+A scene follows the credits in at least 11 episodes, the 10 of \emph{Rick and Morty} and one of \emph{Mr.\ Robot}. All are left outside. An earlier version of the rule ended the credits at the key picture after the last card, and lost .5 to 3.8~s of each of these scenes. This is why both ends are refined.
+
+On 35\,757 key pictures taken from minutes 7 to 22, at least one minute before the credits, 20 are classified as cards, and the longest false run lasts 1.3~s. Eleven of the 20 come from two episodes, so they are not independent.
+
+\paragraph{Time.} Table~\ref{tab:speed} gives the time of whole seasons, from the files to the segments, on the four small cores of the laptop. Files were on its internal drive and may have been in the disk cache.
+\begin{table}[ht]\centering\small
+\caption{Wall time in seconds with nothing stored, four files at a time on the four efficiency cores of an Intel Core Ultra 7 258V. In the column ``assisted'' the graphics unit decodes the key frames, with the same pictures bit for bit on the three files where this was checked. The last column counts sound, assisted picture and matching.}\label{tab:speed}
+\begin{tabular}{lrrrrrrr}\toprule
+Season & episodes & hours & sound & picture & assisted & matching & per episode\\\midrule
+Breaking Bad & 13 & 10.3 & 58 & 32 & 26 & 13 & 7.5\\
+Mr.\ Robot & 10 & 8.1 & 52 & 16 & 11 & 5 & 6.8\\
+WandaVision (4K) & 9 & 5.3 & 53 & 80 & 72 & 6 & 14.6\\
+Rick and Morty & 10 & 3.8 & 18 & 25 & 15 & 4 & 3.7\\\bottomrule
+\end{tabular}
+\end{table}
+The target of the project is two minutes for ten episodes of 40 to 60 minutes on a storage device, that is 14.4~s per hour of content at 50 minutes each. Episodes differ in length, so this is the fair unit. Here it is 8.4~s for \emph{Mr.\ Robot}, 9.4 for \emph{Breaking Bad}, 9.8 for \emph{Rick and Morty} and 24.5 for \emph{WandaVision} in 4K. In high definition the margin is a factor of 1.5 to 1.7 only: a device half as fast as these four cores would miss the target. The other four seasons were not timed. The anime, which has no card, takes the costly path where the last minute is decoded in full.
+
+\paragraph{What this does not show.} The thresholds of Section~\ref{sec:picture} were chosen while looking at these eight series, and starts and ends were judged by the same eye that set the rule, not by an independent person. Recaps and openings were not checked against an annotation. Nothing was compared with Intro Skipper. The first audio track of each file was used, which for \emph{The Simpsons} is a dubbed one. The decoder of Section~\ref{sec:label} and the trim were not used.
+
+\section{Protocol for real series}\label{sec:protocol}
+\begin{enumerate}
+\item \textbf{Choice.} At least ten series to fit the weights, nine others for a trim at level $.10$ (Theorem~\ref{thm:conformal}), and a final group as large as possible (Proposition~\ref{prop:audit}), with the same number of consecutive episodes in each, four to six. Cover animation, sitcom, drama, streaming and older broadcast. Include a series without opening, one with a changing opening, one with dialogue over the titles, one with scenes after the credits, and three with regular recaps.
+\item \textbf{Annotation.} For each episode, start and end of each role and of all protected content inside it, to the nearest shot. Marks are set by a person watching the episode, before seeing any output of the engine. A tenth of the episodes is marked twice to measure disagreement.
+\item \textbf{Split.} Always by series, assigned to the three groups at random, since the trim assumes exchangeability. Weights are fitted leaving one series out. The series used for the trim serve for nothing else. A final group is opened once.
+\item \textbf{Measures.} Seconds of story skipped, first and for each episode. Then seconds of residue, segments found, end point errors, and share of episodes with an offer. An abstention is reported as an abstention.
+\item \textbf{Comparisons.} Never skipping, Intro Skipper \cite{introskipper}, repetition alone, and the full engine, so that each stage has to earn its cost.
+\item \textbf{Cost.} Bytes read, processor time, wall time and peak memory for each stage on the target device, with cold and warm caches.
+\end{enumerate}
+
+\section{Specification of the engine}\label{sec:spec}
+\begin{table}[ht]\centering\small
+\caption{Every constant, its origin, and the function of \texttt{research/core.py} that implements it ($^*$: \texttt{experiments.py}, $^\dagger$: \texttt{picture.py}, $^\ddagger$: \texttt{real.py}).}\label{tab:spec}
+\begin{tabular}{@{}>{\raggedright}p{32mm}>{\raggedright}p{40mm}>{\raggedright}p{35mm}>{\raggedright\arraybackslash}p{34mm}@{}}\toprule
+Choice & Value & Reason & Function\\\midrule
+Rate, hop, window, lag & 8 kHz, 100 ms, 512 ms, 4 & Thm.~\ref{thm:mis}, Table~\ref{tab:recap} & \texttt{fingerprint}\\
+Query phases & 1, or 2 for recaps & Thm.~\ref{thm:mis}, Table~\ref{tab:recap} & \texttt{fingerprint}\\
+Words, probes & $2\times16$ bits, 2 & Thm.~\ref{thm:probe}, Fig.~\ref{fig:words} & \texttt{words}, \texttt{Index}\\
+Vote tile, floor & 30 frames, 6 & Section~\ref{sec:recap}, measured & \texttt{match\_season}$^*$\\
+Cap per word & 64 postings per episode & Section~\ref{sec:index}, chosen & \texttt{Index}\\
+Design flip rate & $p_1=.25$ & \eqref{eq:score}, chosen & \texttt{log\_ratio}\\
+Tempering & $\eta=.466$ in blocks of 5~s, fitted on four real series & Prop.~\ref{prop:temper} & \texttt{temper}\\
+Segment penalty & $\log(\varphi T^2/2\alpha)$, $\alpha=.01$ & Thm.~\ref{thm:false} & \texttt{segment\_penalty}, \texttt{segments}\\
+Reference pairs & all; else distances 1, 3 & Thm.~\ref{thm:sync} & \texttt{synchronize}\\
+Outlier pairs & cycles of 3 and 4, then residuals, within 2 frames & Section~\ref{sec:season}, enumerated & \texttt{consistent}, \texttt{align}\\
+Role of a run & block, recap, source, neutral; 10~s, 2 episodes, half & Section~\ref{sec:recap}, chosen & \texttt{run\_roles}\\
+Stored per frame & 32 signs, 4 positions, silence & Thm.~\ref{thm:probe} & \texttt{pack}\\
+Credits cards & 12 min of key frames, else last 60~s, 1 picture in 12; ink $.4q$, grey 3, transitions $.35$ & Section~\ref{sec:picture}, set on real series & \texttt{kind}, \texttt{best\_run}$^\dagger$\\
+Scene in credits & $\kappa=10.5$~s, $\sigma=8$~s, fade $.2$~s & Prop.~\ref{prop:scene}, set on real series & \texttt{split}, \texttt{first\_story}$^\dagger$\\
+Credits by sound & 20 to 180~s, starts after 70\%, ends in last 3 min & Section~\ref{sec:picture}, chosen & \texttt{cues}$^\ddagger$\\
+Roles & joint decoder & Thm.~\ref{thm:label} & \texttt{decode}, \texttt{marginals}\\
+Skip rule & $g>a/(a+b)$, $a/b=19$ chosen & Thm.~\ref{thm:action} & \texttt{action}\\
+Trim & rank $\lceil(k+1)(1-\alpha)\rceil$ & Thm.~\ref{thm:conformal} & \texttt{conformal\_trim}\\
+Video windows & join gaps up to $k/c$ & Thm.~\ref{thm:merge} & \texttt{merge\_windows}\\\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent For a season, the engine runs:
+\begin{enumerate}
+\item For each new or changed file, read once: decode audio to fingerprints, extract subtitles, read the chapters. Take the audio track in the same language for the whole season, the original one if possible. Store signs, weakest bits, the second phase of the first ten minutes, and subtitles.
+\item Build the index of the season from the stored signs. At the first phase let both episodes of a pair vote, and segment each selected alignment once. Compare the second phase of each episode with earlier episodes only.
+\item On each selected alignment, compute $\eta z_t$ and the runs of \eqref{eq:seg}.
+\item Sort the runs of all phases into block, recap, source and neutral. For each block take the best run of each pair, check cycles, synchronize, and remove pairs with large residuals. Compute the support $c(t)$.
+\item Turn ends of runs into video windows, merge them, decode them at low resolution. Read the key frames of the last twelve minutes in any case, decode the gaps between cards that may hide a scene, and refine both ends of the credits. Extract shots, darkness and text.
+\item Decode roles and posterior probabilities. Compute $g$ and the best interval for each role. Trim. Move each end point \emph{inwards} to the nearest shot change.
+\item For each role, store the interval, the sources that support it, its probability and, if nothing is offered, the reason. Write a media segment only for a non-empty interval. A person or a program that supervises the library reads this record and never has to guess what the engine did.
+\end{enumerate}
+The audio bias is corrected earlier, by the decoder, whose cuts lie on both sides of each run end. The last move is only a precaution. Moving end points inwards keeps the guarantee of Theorem~\ref{thm:conformal}, since a smaller skip cannot reach more story.
+
+\section{Limits}
+The independence assumptions of Sections~\ref{sec:detect} and~\ref{sec:segment} are false for real audio. Tempering repairs their main effect on the null distribution, but only as well as the calibration audio represents the library. Theorem~\ref{thm:conformal} protects against model errors on average over series, not for a given series, and exchangeability fails if a library differs in kind from the calibration set. An opening that appears once, such as that of a film, has no repetition: only the visual and textual cues remain, and abstention will be common. Finally, whether an instrumental opening with story images is skippable is a matter of taste. The ratio $a/b$ is a setting of the viewer, and the mathematics does not choose it.
+
+\section{Conclusion}
+A small set of results is enough to fix an engine. Misalignment, not coding, limits the fingerprint. The length needed grows only with the logarithm of the search. One penalty replaces a stack of thresholds and carries a false alarm bound once dependence is accounted for. Roles must be decided jointly, and the final decision is a threshold on one probability, set by the ratio of two costs. A first run on real series finds almost all end credits, with thresholds set on the same series. The open question is empirical: how good can $g$ be made on real series, and for how much computation. The protocol of Section~\ref{sec:protocol} is designed to answer it.
+
+\paragraph{Reproduction.} \texttt{research/check.py} verifies Theorems~\ref{thm:seg}, \ref{thm:label}, \ref{thm:action} and~\ref{thm:merge} by enumeration on random small cases, the equivalence with the hidden Markov model, the cycle test, the removal of two wrong pairs, the roles of runs in seasons with traps, the treatment of silence, the stored form of the probes, and the identities of Theorem~\ref{thm:sync}. \texttt{research/experiments.py} regenerates the synthetic tables and curves from fixed seeds. The programs \texttt{real.py} and \texttt{speed.py} of the same folder produce Tables~\ref{tab:real} and~\ref{tab:speed} from a folder of seasons; \texttt{review.py} draws the pictures around each start and end and counts the false cards. The last column of Table~\ref{tab:real} was judged by eye, by the judge who also set the rule and without a second reading; the verdict on each episode is in \texttt{review.csv}. Timings depend on the machine and its load.
+
+\begin{thebibliography}{99}\footnotesize\setlength{\itemsep}{0pt}
+\bibitem{barooah} P. Barooah and J. P. Hespanha. Estimation from relative measurements: electrical analogy and large graphs. \emph{IEEE Transactions on Signal Processing}, 56(6):2181--2193, 2008.
+\bibitem{dunn} R. Dunn, L. Wasserman and A. Ramdas. Distribution-free prediction sets for two-layer hierarchical models. \emph{Journal of the American Statistical Association}, 118(544):2491--2502, 2023. arXiv:1809.07441.
+\bibitem{haitsma} J. Haitsma and T. Kalker. A highly robust audio fingerprinting system. \emph{ISMIR}, 2002.
+\bibitem{hao} X. Hao, K. Chettiar, B. Cheung, V. Germano and R. Hamid. Intro and recap detection for movies and TV series. \emph{WACV}, 167--176, 2021.
+\bibitem{hinkley} D. V. Hinkley. Inference about the change-point in a sequence of random variables. \emph{Biometrika}, 57(1):1--17, 1970.
+\bibitem{introskipper} Intro Skipper contributors. Intro Skipper, a plugin for Jellyfin. Software, \url{https://github.com/intro-skipper/intro-skipper}.
+\bibitem{karlin} S. Karlin and S. F. Altschul. Methods for assessing the statistical significance of molecular sequence features by using general scoring schemes. \emph{PNAS}, 87(6):2264--2268, 1990.
+\bibitem{korolkov} V. Korolkov and A. Yanchenko. Automatic detection of intro and credits in video using CLIP and multihead attention. arXiv:2504.09738, 2025.
+\bibitem{lv} Q. Lv, W. Josephson, Z. Wang, M. Charikar and K. Li. Multi-probe LSH: efficient indexing for high-dimensional similarity search. \emph{VLDB}, 950--961, 2007.
+\bibitem{rice} S. O. Rice. Mathematical analysis of random noise. \emph{Bell System Technical Journal}, 23:282--332, 1944, and 24:46--156, 1945.
+\bibitem{sarawagi} S. Sarawagi and W. W. Cohen. Semi-Markov conditional random fields for information extraction. \emph{NIPS 17}, 1185--1192, 2004.
+\bibitem{sheppard} W. F. Sheppard. On the application of the theory of error to cases of normal distribution and normal correlation. \emph{Philosophical Transactions of the Royal Society A}, 192:101--167, 1899.
+\bibitem{ville} J. Ville. \emph{\'Etude critique de la notion de collectif}. Gauthier-Villars, 1939.
+\bibitem{wang} A. Wang. An industrial-strength audio search algorithm. \emph{ISMIR}, 2003.
+\end{thebibliography}
+\end{document}

@@ -1,0 +1,138 @@
+series,episode,source,start,end,earlier_start_in_sound,start_verdict,end_verdict
+Attack on Titan,1,audio,1434.76,1529.36,,chapter,overrun
+Attack on Titan,2,audio,1344.66,1439.66,,chapter,overrun
+Attack on Titan,3,audio,1344.46,1437.06,,chapter,overrun
+Attack on Titan,4,audio,1344.76,1436.86,,chapter,overrun
+Attack on Titan,5,audio,1341.56,1436.76,,chapter,overrun
+Attack on Titan,6,audio,1341.86,1434.06,,chapter,overrun
+Attack on Titan,7,audio,1341.76,1436.46,,chapter,overrun
+Attack on Titan,8,audio,1341.76,1433.36,,chapter,overrun
+Attack on Titan,9,audio,1341.86,1433.86,,chapter,overrun
+Attack on Titan,10,audio,1341.76,1434.36,,chapter,overrun
+Attack on Titan,11,audio,1341.56,1433.36,,chapter,overrun
+Attack on Titan,12,audio,1341.66,1433.86,,chapter,overrun
+Attack on Titan,13,audio,1341.56,1436.16,,chapter,overrun
+Attack on Titan,14,audio,1341.66,1428.46,,chapter,chapter
+Attack on Titan,15,audio,1341.56,1431.56,,chapter,chapter
+Attack on Titan,16,audio,1341.66,1429.86,,chapter,chapter
+Attack on Titan,17,audio,1341.66,1430.76,,chapter,chapter
+Attack on Titan,18,audio,1341.66,1431.56,,chapter,chapter
+Attack on Titan,19,audio,1341.76,1430.66,,chapter,chapter
+Attack on Titan,20,audio,1341.66,1429.16,,chapter,chapter
+Attack on Titan,21,audio,1341.66,1428.86,,chapter,chapter
+Attack on Titan,22,audio,1341.66,1430.76,,chapter,chapter
+Attack on Titan,23,audio,1341.66,1429.36,,chapter,chapter
+Attack on Titan,24,audio,1341.56,1428.86,,chapter,chapter
+Attack on Titan,25,audio,1295.66,1373.36,,unchecked,unchecked
+Breaking Bad,1,picture,2789.12,2824.70,,good,good
+Breaking Bad,2,both,2831.71,2866.83,,good,good
+Breaking Bad,3,picture,2773.73,2809.35,,good,good
+Breaking Bad,4,picture,2799.14,2833.75,,good,good
+Breaking Bad,5,picture,2795.88,2830.50,,good,good
+Breaking Bad,6,picture,2796.84,2831.46,,good,good
+Breaking Bad,7,picture,2796.30,2830.92,,good,good
+Breaking Bad,8,picture,2796.47,2831.08,,good,good
+Breaking Bad,9,picture,2796.42,2831.04,,good,good
+Breaking Bad,10,picture,2797.09,2831.71,,good,good
+Breaking Bad,11,picture,2796.30,2830.92,,good,good
+Breaking Bad,12,picture,2798.93,2833.54,,good,good
+Breaking Bad,13,picture,2809.35,2843.97,,good,good
+Mr. Robot,1,picture,3860.86,3917.66,,good,good
+Mr. Robot,2,picture,2791.96,2848.00,,good,good
+Mr. Robot,3,picture,2670.88,2726.94,,good,good
+Mr. Robot,4,picture,2670.84,2731.87,,good,good
+Mr. Robot,5,picture,2651.48,2712.51,,good,good
+Mr. Robot,6,picture,2642.01,2703.26,,good,good
+Mr. Robot,7,picture,2662.16,2723.26,,good,good
+Mr. Robot,8,picture,2670.71,2726.88,,good,good
+Mr. Robot,9,picture,2910.91,2972.00,,good,good
+Mr. Robot,10,picture,3018.06,3049.30,,good,good
+Prison Break,1,both,2589.30,2623.75,,good,good
+Prison Break,2,both,2578.33,2612.99,,good,good
+Prison Break,3,both,2598.48,2632.05,,good,good
+Prison Break,4,both,2598.06,2633.05,,good,good
+Prison Break,5,both,2524.94,2559.52,,good,good
+Prison Break,6,both,2583.59,2618.16,,good,good
+Prison Break,7,both,2554.60,2589.09,,good,good
+Prison Break,8,both,2603.52,2642.23,,good,good
+Prison Break,9,both,2580.46,2615.16,,good,good
+Prison Break,10,both,2597.43,2633.26,,good,good
+Prison Break,11,both,2599.77,2634.05,,good,good
+Prison Break,12,both,2570.57,2606.94,,good,good
+Prison Break,13,both,2579.83,2615.91,,good,good
+Prison Break,14,both,2599.77,2636.51,,good,good
+Prison Break,15,both,2571.78,2606.57,,good,good
+Prison Break,16,both,2540.59,2574.91,,good,good
+Prison Break,17,both,2529.99,2564.69,,good,good
+Prison Break,18,both,2589.59,2630.13,,good,good
+Prison Break,19,both,2600.14,2634.68,,good,good
+Prison Break,20,both,2581.12,2616.08,,good,good
+Prison Break,21,both,2597.93,2632.34,,good,good
+Prison Break,22,both,2582.67,2616.66,,good,good
+Rick and Morty,1,both,1289.82,1320.75,,good,good
+Rick and Morty,2,both,1297.73,1328.49,,good,good
+Rick and Morty,3,picture,1290.69,1321.82,,good,good
+Rick and Morty,4,both,1231.16,1262.66,,good,good
+Rick and Morty,5,both,1288.05,1319.45,,good,good
+Rick and Morty,6,both,1285.25,1316.62,,good,good
+Rick and Morty,7,both,1290.12,1321.49,,good,good
+Rick and Morty,8,both,1289.79,1320.52,,good,good
+Rick and Morty,9,both,1254.89,1286.75,,good,good
+Rick and Morty,10,both,1281.58,1307.27,,good,good
+The Flash,1,both,2634.67,2656.03,,good,good
+The Flash,2,both,2515.05,2536.03,,good,good
+The Flash,3,both,2512.14,2533.82,,good,good
+The Flash,4,both,2514.30,2535.41,,good,good
+The Flash,5,both,2515.26,2536.28,,good,good
+The Flash,6,both,2516.26,2537.53,,good,good
+The Flash,7,both,2515.64,2536.74,,good,good
+The Flash,8,both,2516.68,2537.99,,good,good
+The Flash,9,both,2604.60,2626.00,,good,good
+The Flash,10,both,2514.93,2536.12,,good,good
+The Flash,11,both,2516.22,2537.08,,good,good
+The Flash,12,both,2503.13,2526.82,,good,good
+The Flash,13,both,2515.39,2536.41,,good,good
+The Flash,14,both,2514.51,2535.41,,good,good
+The Flash,15,both,2495.33,2516.56,,good,good
+The Flash,16,both,2505.25,2526.40,,good,good
+The Flash,17,both,2515.80,2537.08,,good,good
+The Flash,18,both,2508.13,2529.99,,good,good
+The Flash,19,both,2515.10,2536.41,,good,good
+The Flash,20,both,2515.76,2536.91,,good,good
+The Flash,21,both,2513.80,2535.70,,good,good
+The Flash,22,both,2513.43,2534.70,,good,good
+The Flash,23,both,2635.80,2656.65,,good,good
+The Simpsons,1,picture,1313.14,1358.52,,good,good
+The Simpsons,2,picture,1315.11,1360.48,,good,good
+The Simpsons,3,picture,1343.51,1358.61,,late,good
+The Simpsons,4,picture,1318.73,1358.82,,late,good
+The Simpsons,5,picture,1313.35,1358.65,,good,good
+The Simpsons,6,picture,1313.39,1358.77,,good,good
+The Simpsons,7,picture,1350.06,1358.52,,late,good
+The Simpsons,8,both,1313.44,1358.86,,good,good
+The Simpsons,9,picture,1319.36,1359.36,,late,good
+The Simpsons,10,both,1313.77,1359.48,,good,good
+The Simpsons,11,both,1313.77,1359.15,,good,good
+The Simpsons,12,both,1320.28,1360.32,,late,good
+The Simpsons,13,picture,1313.31,1358.86,,good,good
+The Simpsons,14,both,1319.44,1359.40,,late,good
+The Simpsons,15,,,,,missed,
+The Simpsons,16,both,1314.23,1359.61,,good,good
+The Simpsons,17,both,1312.77,1358.19,,good,good
+The Simpsons,18,both,1313.90,1359.28,,good,good
+The Simpsons,19,both,1313.52,1358.94,,good,good
+The Simpsons,20,picture,1318.73,1358.77,,late,good
+The Simpsons,21,both,1313.23,1358.61,,good,good
+The Simpsons,22,both,1312.60,1357.98,,good,good
+The Simpsons,23,both,1313.19,1358.65,,good,good
+The Simpsons,24,both,1344.05,1389.51,,good,good
+The Simpsons,25,both,1312.98,1358.40,,good,good
+WandaVision,1,both,1443.36,1596.01,1338.86,late,good
+WandaVision,2,both,1872.83,2024.23,1768.66,late,good
+WandaVision,3,both,1646.31,1797.71,1576.66,late,good
+WandaVision,4,picture,1803.97,1955.22,,late,good
+WandaVision,5,both,2141.51,2292.76,2037.16,late,good
+WandaVision,6,both,1926.38,2077.59,1821.46,late,good
+WandaVision,7,picture,1933.06,2084.08,,late,good
+WandaVision,8,picture,2453.45,2604.44,,late,good
+WandaVision,9,picture,2585.00,2736.11,,late,good

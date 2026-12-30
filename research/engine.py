@@ -1,0 +1,234 @@
+"""Recap, opening and credits of each episode of a season, reading as little as possible of each file.
+
+Sound: the first fifteen and the last twelve minutes. Picture: key pictures of the last twelve minutes. Subtitles: all
+of them, through the index of the file when it has one.
+Run: python engine.py <season folder> [files at a time] [hardware decoder]
+"""
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import real                                                  # first: it sets the thread count
+import core
+import lines
+import numpy as np
+import overlay
+import picture
+
+HEAD, TAIL = 900, 720                                        # seconds of sound
+ETA = .466                                                   # tempering measured by real.py
+CLIP = 1.                                                    # shortest run of sound that counts as a clip
+CARDS = 20                                                   # seconds where the card that announces a recap is searched
+QUIET = .001                                                 # level of a silent tenth of a second: -60 dB
+
+
+def decode(path, *where):
+    raw = subprocess.run(['ffmpeg', '-v', 'error', '-nostdin', *where, '-i', str(path), '-map', '0:a:0', '-vn', '-sn', '-ac', '1',
+                          '-ar', str(core.RATE), '-f', 's16le', '-'], capture_output=True, check=True).stdout
+    return np.frombuffer(raw, '<i2') / 32768
+
+
+def sound(path):
+    """Prints of both ends, one after the other, seconds left out between them, length of the file, silence of the start."""
+    length = float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', str(path)],
+                                  capture_output=True, check=True).stdout)
+    whole = length <= HEAD + TAIL + 60
+    x = decode(path) if whole else decode(path, '-t', str(HEAD))
+    tenths = x[:HEAD * core.RATE // core.HOP * core.HOP]
+    tenths = tenths[:len(tenths) // core.HOP * core.HOP].reshape(-1, core.HOP)
+    hush = np.sqrt((tenths ** 2).mean(1)) < QUIET
+    m, half = core.fingerprint(x), core.fingerprint(x[core.HOP // 2:core.HOP // 2 + 600 * core.RATE])
+    if whole:
+        return m, half, len(m), 0., length, hush
+    skip = length - TAIL
+    return np.r_[m, core.fingerprint(decode(path, '-ss', f'{skip:.3f}'))], half, len(m), skip - len(m) / 10, length, hush
+
+
+def text(path):
+    """Subtitle lines, or None if the file has no usable track."""
+    try:
+        return lines.through_index(path) or None
+    except (ValueError, KeyError, IndexError):
+        with tempfile.TemporaryDirectory() as folder:
+            out = lines.extract(path, folder)
+            return lines.read(out) if out else None
+
+
+def find_recap(row, spoken, clips, opening, length):
+    """Recap before or after the opening, never across it."""
+    free = [(0., lines.HEAD)]
+    if opening and opening[0] < lines.HEAD:
+        free = [(0., opening[0]), (opening[1], lines.HEAD)]
+    found = [lines.recap(row, a, b, clips, spoken) for a, b in free if b - a > 5]
+    best = max((f for f in found if f), key=lambda f: f[2], default=None)
+    return best and (best[0], min(best[1], opening[0]) if opening and best[0] < opening[0] else best[1], *best[2:])
+
+
+def after_silence(opening, hush):
+    """Two silences always look alike: an opening starts with its first sound."""
+    if opening is None:
+        return None
+    k = first = round(opening[0] * 10)
+    while k < len(hush) and hush[k]:
+        k += 1
+    return (k / 10, opening[1]) if first < k < opening[1] * 10 - 100 else opening
+
+
+def finish(path, found, opening):
+    """Recap closed in the dark that follows its last line, and the cards shown between there and the opening.
+
+    Without dark there, and when the last lines are weak evidence, it is searched back to the last strong one."""
+    if not found:
+        return found, None
+    stop = found[1] + picture.AFTER
+    if opening and found[0] < opening[0]:
+        stop = min(stop, opening[0] + 1)
+    start = max(found[0], found[1] - picture.BEFORE)
+    t, frames = picture.grab(path, start, stop - start)
+    kinds = picture.kind(frames)
+    dark = picture.longest_dark(t, kinds)
+    back = max(found[0], found[3] - picture.BEFORE)
+    if not dark and back < start:
+        t, more = picture.grab(path, back, start - back)
+        dark = picture.longest_dark(t, picture.kind(more))
+    # the middle: a player that lands a little early or late still lands in the dark
+    return (found[0], sum(dark) / 2 if dark else found[1], found[2]), frames[kinds == picture.CARD]
+
+
+def announced(files, out, again, workers):
+    """Recaps opened by the same card in most episodes that have one: "Previously on", drawn on black or on a scene.
+
+    again(k, t): recap of episode k when it is known that one is announced at t."""
+    with ThreadPoolExecutor(workers) as pool:
+        starts = list(pool.map(lambda f: overlay.first_seconds(f, CARDS), files))
+    found = overlay.common([(t, z) for t, z, _ in starts])
+    if not found:
+        return
+    at = [found[1][k] or overlay.where(found[0], *starts[k][:2]) for k in range(len(files))]
+    with_recap = [e['recap'] is not None for e, t in zip(out, at) if t is not None]
+    if sum(with_recap) < 2 * len(with_recap) / 3:              # the logo of a studio
+        return
+    for k, e in enumerate(out):
+        if at[k] is not None and not e['recap']:
+            e['recap'] = again(k, at[k])
+        if e['recap'] and e['recap'][0] < CARDS:              # nothing is shown before it
+            e['recap'] = (min(e['recap'][0], starts[k][2]), *e['recap'][1:])
+
+
+def overlaid(files, out, workers):
+    """Title laid over a different scene in each episode: learnt from a few pictures, then searched in all of them."""
+    after = [e['recap'][1] if e['recap'] else 0. for e in out]  # a recap shows again the scenes of other episodes
+    with ThreadPoolExecutor(workers) as pool:
+        few = list(pool.map(lambda v: overlay.few(v[0], v[1], HEAD), zip(files, after)))
+        found = overlay.common(few)
+        if not found:
+            return
+        shape, at = found
+
+        def one(k):
+            if out[k]['opening']:
+                return None
+            t = at[k] if at[k] is not None else overlay.scan(files[k], shape, after[k], HEAD)
+            return None if t is None else overlay.edges(files[k], shape, t)
+
+        for e, span in zip(out, pool.map(one, range(len(files)))):
+            if span:
+                e['opening'], e['title'] = span, True
+
+
+def season_before(folder):
+    """Folder of the season before, beside this one or inside the same series, or None."""
+    mark = re.compile(r'(?:\bS|\bseason[ ._]*|\bsaison[ ._]*)0*(\d+)(?!\d)', re.I)
+    title = lambda name: re.sub(r'\W+|\b(19|20)\d\d\b', ' ', name[:mark.search(name).start()]).strip().lower()
+    here = mark.search(folder.name)
+    if not here:
+        return None
+    same = [d for d in sorted(folder.parent.iterdir()) if d.is_dir() and (m := mark.search(d.name)) and int(m[1]) == int(here[1]) - 1
+            and title(d.name) == title(folder.name)]
+    return same[0] if same else None
+
+
+def analyse(files, workers=4, clock=None, past=()):
+    """past: files of the season before; only their subtitles are read.
+
+    clock, if given, receives the seconds spent by each kind of work, waiting included, added over the files."""
+    spent = dict.fromkeys(('sound', 'subtitles', 'picture'), 0.)
+
+    def one(path):
+        t = [time.perf_counter()]
+        heard = sound(path)
+        t.append(time.perf_counter())
+        cards = picture.credits(path)[0]                     # right after the sound of the same minutes
+        t.append(time.perf_counter())
+        said = text(path)
+        t.append(time.perf_counter())
+        for name, a, b in zip(('sound', 'picture', 'subtitles'), t, t[1:]):
+            spent[name] += b - a
+        return heard, cards, said
+
+    with ThreadPoolExecutor(workers) as pool:
+        episodes = list(pool.map(one, files))
+        t = time.perf_counter()
+        old = [said or [] for said in pool.map(text, past)]
+        spent['subtitles'] += time.perf_counter() - t
+    start = time.perf_counter()
+    again = picture.repeated(files, [cards for _, cards, _ in episodes], workers)
+    spent['picture'] += time.perf_counter() - start
+    start = time.perf_counter()
+    roles, _ = real.season([(m, half, []) for (m, half, *_), _, _ in episodes], ETA)
+    rows = lines.said_before([said or [] for _, _, said in episodes], old)
+    out, spoken, asked = [], [], []
+    for path, ((_, _, joint, shift, length, hush), cards, said), role, row, ground in zip(files, episodes, roles, rows, again):
+        move = lambda t: t + shift * (t > joint / 10)
+        role = {k: [(move(a), move(b)) for a, b in v] for k, v in role.items()}
+        cue = real.cues(role, cards, length, ground)
+        cue['opening'] = after_silence(cue['opening'], hush)
+        asked.append((row, [x.start for x in said or [] if x.marker], [c for c in role['recap'] if c[1] - c[0] >= CLIP],
+                      cue['opening'], length))
+        found = find_recap(*asked[-1])
+        out.append(dict(file=path.name, length=length, subtitles=None if said is None else len(said), recap=found, **cue))
+        spoken.append([x.start for x in said or []])
+    if clock is not None:
+        clock.update(spent, matching=time.perf_counter() - start)
+    start = time.perf_counter()
+    few = 2 * sum(e['opening'] is not None for e in out) < len(out)
+    if few:
+        announced(files, out, lambda k, t: find_recap(asked[k][0], asked[k][1] + [t], *asked[k][2:]), workers)
+    with ThreadPoolExecutor(workers) as pool:
+        ends = list(pool.map(lambda v: finish(v[0], v[1]['recap'], v[1]['opening']), zip(files, out)))
+        for e, (found, _) in zip(out, ends):
+            e['recap'] = found
+        shown = [c for _, c in ends if c is not None and len(c)]
+        alone = [k for k, e in enumerate(out) if not e['opening'] and not e['recap']] if len(shown) > 1 else []
+        for k, found in zip(alone, pool.map(lambda k: picture.titles(files[k], shown, spoken[k]), alone)):
+            out[k]['opening'] = found
+    if few:
+        overlaid(files, out, workers)
+    if clock is not None:
+        clock['edges'] = time.perf_counter() - start
+    return out
+
+
+if __name__ == '__main__':
+    folder = Path(sys.argv[1])
+    picture.DECODER = sys.argv[3] if len(sys.argv) > 3 else None
+    files = sorted(f for f in folder.rglob('*') if f.suffix in real.VIDEO)
+    before = season_before(folder.resolve())
+    past = sorted(f for f in before.rglob('*') if f.suffix in real.VIDEO) if before else []
+    clock, begin = {}, time.perf_counter()
+    with tempfile.TemporaryDirectory() as scratch:           # nothing kept: this is also the measure of the speed
+        picture.CACHE = Path(scratch)
+        found = analyse(files, int(sys.argv[2]) if len(sys.argv) > 2 else 4, clock, past)
+    total = time.perf_counter() - begin
+    show = lambda v: '-' if v is None else f'{int(v[0] // 60):02d}:{v[0] % 60:04.1f}-{int(v[1] // 60):02d}:{v[1] % 60:04.1f}'
+    for k, e in enumerate(found, 1):
+        print(f"{k:2d} recap {show(e['recap']):16s} opening {show(e['opening']):16s} credits {show(e['credits']):16s} {e['source']} "
+              f"{e['subtitles']} lines")
+    print(f'{folder.name[:20]} {len(files)} episodes {sum(e["length"] for e in found) / 3600:.1f} h '
+          f'{sum(f.stat().st_size for f in files) / 1e9:.1f} GB | {total:.0f} s, {total / len(files):.1f} s per episode | '
+          + ', '.join(f'{k} {v:.0f}' for k, v in clock.items()), flush=True)
+    print(json.dumps(found), file=sys.stderr)

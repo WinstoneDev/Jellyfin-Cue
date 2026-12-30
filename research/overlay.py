@@ -1,0 +1,143 @@
+"""The same words drawn on different pictures: a title laid over a scene, or the card that announces a recap.
+
+Only the outlines are compared, without their sign, so that light ink on dark and dark ink on light look the same.
+"""
+import numpy as np
+import picture
+
+EDGE = 8                                                     # weakest step of grey that counts as an outline
+REACH = 5                                                    # half side of the zone where outlines must turn, in cells
+AGREE, HIT, AREA = .4, .45, 400                              # two cells, two pictures, smallest title in cells
+SEEN = .25                                                   # drawing common to all: .34 to .74 on it, .14 at most elsewhere
+PAIRS, OFTEN = 6, .02                                        # pairs kept for two episodes, share of pictures of a mere set
+THIN = .5                                                    # seconds between two pictures kept
+APART = 10                                                   # seconds between two different pictures
+STEP, CHUNK, AROUND = 6, 30, 15                              # pictures skipped, seconds decoded at once, longest half title
+
+
+def box(x, r):
+    """Sum of each picture over a square of half side r."""
+    for ax in (1, 2):
+        c = np.cumsum(np.pad(x, [(0, 0)] + [(r + 1, r) if a == ax else (0, 0) for a in (1, 2)]), ax)
+        n = x.shape[ax]
+        x = np.take(c, np.arange(2 * r + 1, 2 * r + 1 + n), ax) - np.take(c, np.arange(n), ax)
+    return x
+
+
+def outlines(frames):
+    """One complex number per cell of 2 x 2 pixels: twice the angle of the outline. Long straight lines are removed.
+
+    Letters turn in every direction within a small zone; the side of a door or of the frame does not."""
+    out = []
+    for k in range(0, len(frames), 64):
+        x = frames[k:k + 64].astype('f4')
+        z = x[:, 2:-2, 4:] - x[:, 2:-2, :-4] + 1j * (x[:, 4:, 2:-2] - x[:, :-4, 2:-2])
+        size = np.abs(z)
+        z = np.where(size > EDGE, (z / np.maximum(size, 1)) ** 2, 0)
+        z = z.reshape(len(z), z.shape[1] // 2, 2, z.shape[2] // 2, 2).mean((2, 4))
+        turning = 1 - np.abs(box(z, REACH)) / np.maximum(box(np.abs(z), REACH), 1e-3)
+        out.append((z * np.clip((turning - .35) / .3, 0, 1)).astype('c8').reshape(len(z), -1))
+    return np.concatenate(out) if out else np.zeros((0, 1), 'c8')
+
+
+def likeness(drawing, z):
+    """Mean agreement on the outlines of the drawing alone: 1 for the same drawing, about 0 for another picture."""
+    at = np.flatnonzero(drawing)
+    return (z[:, at] @ drawing[at].conj()).real / max(1, len(at))
+
+
+def drawing(z, least):
+    """Outlines that a group of pictures has in common."""
+    m = z.mean(0)
+    size = np.abs(m)
+    return np.where(size > least, m / np.maximum(size, 1e-6), 0).astype('c8')
+
+
+def common(episodes, least=3):
+    """Drawing found in most episodes, at least `least`, and its best time in each of them, or None.
+
+    episodes: for each one, times and outlines of a few pictures."""
+    seen = []
+    for t, z in episodes:
+        keep = []                                            # pictures too close teach nothing
+        for k, x in enumerate(t):
+            if not keep or x - t[keep[-1]] > THIN:
+                keep.append(k)
+        seen.append((t[keep], z[keep]))
+    who = np.concatenate([np.full(len(t), k) for k, (t, _) in enumerate(seen)])
+    if len(set(who)) < least:
+        return None
+    t, z = np.concatenate([t for t, _ in seen]), np.concatenate([z for _, z in seen])
+    flat, ink = np.c_[z.real, z.imag].astype('f4'), (np.abs(z) > .3).astype('f4')
+    made = []
+    for a in range(len(seen)):
+        for b in range(a):
+            i, j = np.flatnonzero(who == a), np.flatnonzero(who == b)
+            if not len(i) or not len(j):
+                continue
+            s = flat[i] @ flat[j].T / np.sqrt(ink[i] @ ink[j].T + 300)
+            for _ in range(PAIRS):
+                p, q = np.unravel_index(np.argmax(s), s.shape)
+                both = (z[i[p]] * z[j[q]].conj()).real > AGREE
+                if both.sum() >= AREA:
+                    made.append(drawing((z[[i[p], j[q]]]) * both, 0))
+                s[np.ix_(np.abs(t[i] - t[i[p]]) < APART, np.abs(t[j] - t[j[q]]) < APART)] = -np.inf
+    best = None
+    for shape in made:
+        s = likeness(shape, z)
+        top = np.array([s[who == k].max(initial=0) for k in range(len(seen))])
+        score = (top >= HIT).sum(), top.sum()
+        if score[0] >= least and (s >= HIT).sum() < max(OFTEN * len(s), 4 * len(seen)) and (best is None or score > best[0]):
+            best = score, s
+    if best is None:
+        return None
+    hits = [np.flatnonzero((who == k) & (best[1] >= HIT)) for k in range(len(seen))]
+    hits = [h[np.argmax(best[1][h])] if len(h) else None for h in hits]
+    shape = drawing(z[[h for h in hits if h is not None]], AGREE)
+    return shape, [None if h is None else float(t[h]) for h in hits]
+
+
+def first_seconds(path, seconds):
+    """Times and outlines of the first pictures, and time of the first one that is not black."""
+    t, frames = picture.grab(path, 0, seconds)
+    lit = np.flatnonzero(picture.kind(frames) != picture.BLACK)
+    return t[::STEP], outlines(frames[::STEP]), float(t[lit[0]]) if len(lit) else 0.
+
+
+def few(path, start, stop):
+    """Times and outlines of the pictures that are cheap to decode: one every two or three seconds."""
+    t, frames = picture.grab(path, start, stop - start, 'bidir')
+    return t, outlines(frames)
+
+
+def where(shape, t, z):
+    """Time where the drawing is best seen, or None."""
+    s = likeness(shape, z)
+    return float(t[np.argmax(s)]) if len(s) and s.max() >= SEEN else None
+
+
+def scan(path, shape, start, stop):
+    """First time the drawing is seen between two instants, reading every picture until then, or None."""
+    while start < stop:
+        t, frames = picture.grab(path, start, min(CHUNK, stop - start))
+        s = likeness(shape, outlines(frames[::STEP]))
+        if (s >= SEEN).any():
+            return float(t[::STEP][np.argmax(s)])
+        start += CHUNK
+    return None
+
+
+def edges(path, shape, at):
+    """First picture with the drawing and first one without it, around an instant where it is seen."""
+    t, frames = picture.grab(path, max(0, at - AROUND), at + AROUND - max(0, at - AROUND))
+    s = likeness(shape, outlines(frames))
+    k = np.argmax(np.where(np.abs(t - at) < 1, s, -1))
+    on = s >= s[k] / 2
+    a = b = k
+    while a and on[max(0, a - 5):a].any():                   # a cut or a flash may hide it for a few pictures
+        a -= 1
+    while b < len(t) and on[b:b + 5].any():
+        b += 1
+    while a < k and not on[a]:
+        a += 1
+    return float(t[a]), float(t[min(b, len(t) - 1)])

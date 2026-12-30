@@ -1,0 +1,297 @@
+"""Picture evidence at the end of an episode. Run: python picture.py <folder with one sub-folder per season>
+
+First only the key frames of the last twelve minutes, then every frame around the change that matters.
+"""
+import re
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import numpy as np
+
+CACHE = Path(__file__).parent / '.cache' / 'picture'
+VIDEO = {'.mkv', '.mp4', '.avi', '.m4v'}
+W, H, TAIL = 320, 180, 720
+DECODER = None                                              # hardware decoder of ffmpeg for key frames: d3d11va, vaapi, qsv
+
+LONG_GAP, SCENE, FADE = 10.5, 8, .2                          # seconds
+STORY, BLACK, CARD = 0, 1, 2
+LATE, PAGES, SAME, NEAR = 300, 35, .6, .35                  # seconds, then likeness of two grounds
+
+BEFORE, AFTER, DARK = 4, 15, .8                             # seconds around the last line of a recap, shortest dark
+FIRST, TWIN = 60, .9                                        # seconds searched for titles seen once, likeness of two cards
+
+
+def kind(frames, least=10, most_grey=3, thin=.35):
+    """Story picture, black picture, or card: thin light ink on a dark ground with almost no grey around it."""
+    out = np.zeros(len(frames), 'i1')
+    for k, frame in enumerate(frames):
+        x = frame.astype('i2')
+        x -= int(np.median(x))
+        if np.median(frame) > 30:
+            continue
+        if (x > least).mean() < .0005:
+            out[k] = BLACK
+            continue
+        peak = np.partition(x, -29, axis=None)[-29]           # brightest .05%: the ink, whatever its level
+        ink = x > max(least, .4 * peak)
+        grey = ((np.abs(x) > 2) & ~ink).sum()
+        steps = (ink[:, 1:] != ink[:, :-1]).sum()
+        if steps > thin * ink.sum() and grey <= most_grey * ink.sum():
+            out[k] = CARD
+    return out
+
+
+def best_run(kinds):
+    """First and last card of the run with most cards. Two story pictures since the last card end a run."""
+    best, start, cards, story, found = 1, None, 0, 0, None
+    for k, v in enumerate(kinds):
+        if v == STORY:
+            story += 1
+        elif v == CARD:
+            if start is None or story > 1:
+                start, cards = k, 0
+            story, cards = 0, cards + 1
+            if cards > best:
+                best, found = cards, (start, k)
+    return found
+
+
+def seconds_of_story(t, kinds):
+    """Total time during which the picture shown is story."""
+    return float(np.diff(t)[kinds[:-1] == STORY].sum())
+
+
+def split(t, kinds, run, look):
+    """Cut a run at each gap between two cards that holds a scene, and keep the part with most cards.
+
+    look(a, b) classifies every frame from a to b. It is called when a key picture between the two cards is not a
+    card. When no key picture is known for LONG_GAP seconds, look(a, b, 'bidir') first gives the few frames that are
+    not coded in both directions, at a sixth of the cost: they are enough if they are close and none is story.
+    """
+    cards = [k for k in range(run[0], run[1] + 1) if kinds[k] == CARD]
+    parts = [[cards[0]]]
+    for i, j in zip(cards, cards[1:]):
+        doubt = j > i + 1
+        if not doubt and t[j] - t[i] > LONG_GAP:
+            at, seen = look(t[i], t[j], 'bidir')
+            doubt = (seen == STORY).any() or np.diff(np.r_[t[i], at, t[j]]).max() > LONG_GAP
+        if doubt and seconds_of_story(*look(t[i], t[j])) >= SCENE:
+            parts.append([])
+        parts[-1].append(j)
+    best = max(parts, key=len)
+    return (best[0], best[-1]) if len(best) > 1 else None
+
+
+def first_story(t, kinds):
+    """Start of the first story that lasts, or reaches the last frame. A shorter one is a fade between two cards."""
+    edge = np.flatnonzero(np.diff(np.r_[False, kinds == STORY, False])).reshape(-1, 2)
+    for a, b in edge:
+        if b == len(t) or t[b] - t[a] >= FADE:
+            return float(t[a])
+    return None
+
+
+def credits(path):
+    """Start and end of the credits cards, or None. Returns also the number of pictures decoded in full."""
+    t, frames, length = load(path)
+    kinds, decoded = kind(frames), 0
+
+    def look(a, b, skip='none'):
+        nonlocal decoded
+        at, pictures = grab(path, a, b - a + .001, skip)
+        decoded += len(at)
+        return at, kind(pictures)
+
+    run = best_run(kinds)
+    if run is None:                                          # key frames too sparse: look at the last minute
+        t, kinds = (v[::12] for v in look(max(0, length - 60), length + 1))
+        run = best_run(kinds)
+    run = run and split(t, kinds, run, look)
+    if run is None:
+        return None, decoded
+    a, b = run
+    while a and kinds[a - 1] == BLACK:
+        a -= 1
+    first = t[a]
+    if a:                                                    # the change is between two known pictures
+        at, seen = look(t[a - 1], t[a])
+        story = np.flatnonzero(seen == STORY)
+        if len(story) and story[-1] + 1 < len(at):
+            first = at[story[-1] + 1]
+    if a < run[0]:                                           # a scene may hide in the dark before the first card
+        at, seen = look(t[a], t[run[0]])
+        if seconds_of_story(at, seen) >= SCENE:
+            first = at[np.flatnonzero(seen[:-1] == STORY)[-1] + 1]
+    after = t[b + 1] if b + 1 < len(t) else length           # so is the end: stop before the first story picture
+    at, seen = look(t[b], after)
+    scene = first_story(at, seen)
+    return (float(first), float(after if scene is None else scene)), decoded
+
+
+def ground(frames, side=9):
+    """Fine relief of each picture, its strong edges cut so that the ground counts more than the words on it."""
+    x = frames.astype('f4')
+    c = np.pad(x, ((0, 0), (side // 2 + 1, side // 2), (side // 2 + 1, side // 2)), 'edge').cumsum(1).cumsum(2)
+    mean = (c[:, side:, side:] - c[:, :-side, side:] - c[:, side:, :-side] + c[:, :-side, :-side]) / side ** 2
+    x = np.clip(x - mean, -6, 6)[:, ::2, ::2].reshape(len(x), W * H // 4)
+    x -= x.mean(1, keepdims=True)
+    return x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1)
+
+
+def closing(t, likeness, kinds, until):
+    """First key picture of the unbroken run of credits that stops at picture `until`, or None.
+
+    A picture belongs to it if it is no story, or looks like a late picture of two other episodes (of the other one
+    when there are two). One or two pages found nowhere else are stepped over, for at most PAGES seconds, if two shared pages come before.
+    """
+    def lands(b):
+        """Two shared pages close to each other: a title seen alone before a last scene is not enough."""
+        return likeness[b] >= NEAR and ((likeness[:b + 1] >= NEAR) & (t[:b + 1] >= t[b] - PAGES)).sum() > 1
+
+    a = until
+    while a:
+        if kinds[a - 1] != STORY or likeness[a - 1] >= NEAR:
+            a -= 1
+            continue
+        far = [b for b in (a - 2, a - 3) if b >= 0 and t[min(a, len(t) - 1)] - t[b] <= PAGES and lands(b)]
+        if not far:
+            break
+        a = far[0]
+    sure = np.flatnonzero(likeness[a:until] * (kinds[a:until] == STORY) >= SAME)
+    if not len(sure):
+        return None
+    a += sure[0]
+    while a and kinds[a - 1] != STORY:
+        a -= 1
+    return a
+
+
+def repeated(files, spans, workers=4):
+    """Credits written on a ground that comes back at the end of every episode, which no black card announces.
+
+    For each file: the start of these credits and the last picture of the run, or None. spans: what credits() found.
+    """
+    seen = []
+    for path in files:
+        t, frames, length = load(path)
+        keep = t > length - LATE
+        seen.append((t[keep], ground(frames[keep]), kind(frames[keep]), length))
+
+    def one(q):
+        t, x, kinds, length = seen[q]
+        others = [np.sort((x @ y.T), 1)[:, -1] for k, (_, y, *_) in enumerate(seen) if k != q and len(y)]
+        if not others or not len(t):
+            return None
+        likeness = np.sort(others, 0)[-min(2, len(others))]
+        if spans[q]:
+            until = int(np.searchsorted(t, spans[q][0]))
+        else:                                                # a last logo may not be shared
+            known = np.flatnonzero((likeness >= SAME) & (t > length - 30))
+            until = int(known[-1]) + 1 if len(known) else 0
+        a = closing(t, likeness, kinds, until)
+        if a is None:
+            return None
+        first = float(t[a])
+        if a:                                                # every frame between the last scene and the first card
+            at, frames = grab(files[q], t[a - 1], t[a] - t[a - 1] + .001)
+            pages = np.concatenate([y[(z > size - 90)] for k, (z, y, _, size) in enumerate(seen) if k != q])
+            story = (kind(frames) == STORY) & ((ground(frames) @ pages.T).max(1) < NEAR)
+            edge = np.flatnonzero(np.diff(np.r_[False, story, False])).reshape(-1, 2)
+            if len(edge) > 1 and edge[-1][1] < len(at) and at[edge[-1][1]] - at[edge[-1][0]] < 1:
+                edge = edge[:-1]                             # the ground coming out of the dark
+            if len(edge) and edge[-1][1] < len(at):
+                first = float(at[edge[-1][1]])
+        return first, float(t[until - 1])
+
+    with ThreadPoolExecutor(workers) as pool:
+        return list(pool.map(one, range(len(files))))
+
+
+def longest_dark(t, kinds):
+    """Start and end of the longest black passage of at least DARK seconds, or None. The end is the next picture."""
+    edge = np.flatnonzero(np.diff(np.r_[False, kinds == BLACK, False])).reshape(-1, 2)
+    found = [(float(t[a]), float(t[min(b, len(t) - 1)])) for a, b in edge]
+    best = max(found, key=lambda v: v[1] - v[0], default=(0, 0))
+    return best if best[1] - best[0] >= DARK else None
+
+
+def unit(frames):
+    x = frames[:, ::2, ::2].reshape(len(frames), W * H // 4).astype('f4')
+    x -= x.mean(1, keepdims=True)
+    return x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1)
+
+
+def first_titles(t, kinds, known, spoken):
+    """Titles that open a file, or None: from its first picture to the last card, around a card known in the season.
+
+    known: for each picture, whether two other episodes show the same card. Nothing may be said before the end, so that
+    a scene is never taken for a logo. A scene that lasts two seconds after the known card ends the titles.
+    """
+    at = np.flatnonzero(known & (kinds == CARD))
+    if not len(at):
+        return None
+    last, story = at[0], None
+    for k in range(at[0], len(t)):
+        if kinds[k] == STORY:
+            story = k if story is None else story
+            if t[k] - t[story] >= 2:
+                break
+        else:
+            story = None
+            if kinds[k] == CARD:
+                last = k
+    end = float(t[min(last + 1, len(t) - 1)])
+    lit = np.flatnonzero(kinds != BLACK)[0]
+    return None if any(s < end for s in spoken) else (float(t[lit]), end)
+
+
+def titles(path, shown, spoken):
+    """shown: the cards seen before the opening of each other episode."""
+    t, frames = grab(path, 0, FIRST)
+    kinds, x = kind(frames, thin=.2), unit(frames)             # the title of the series has thicker letters
+    like = np.sort([(x @ unit(c[::6]).T).max(1) for c in shown], 0)[-2]
+    return first_titles(t, kinds, like >= TWIN, spoken)
+
+
+def grab(path, start, seconds, skip='none'):
+    """Times and small grey frames between two instants. skip: 'nokey' for key frames only, 'none' for every frame."""
+    hardware = ['-hwaccel', DECODER] if DECODER and skip == 'nokey' else []
+    run = subprocess.run(['ffmpeg', '-hide_banner', '-nostdin', *hardware, '-skip_frame', skip, '-copyts',
+                          '-ss', f'{start:.3f}', '-i', str(path), '-to', f'{start + seconds:.3f}', '-map', '0:v:0', '-an', '-sn',
+                          '-vf', f'scale={W}:{H}:flags=area,format=gray,showinfo', '-fps_mode', 'passthrough',
+                          '-f', 'rawvideo', '-'], capture_output=True, check=True)
+    times = np.array([float(t) for t in re.findall(rb'\bpts_time:\s*(-?[\d.]+)', run.stderr)])
+    frames = np.frombuffer(run.stdout, 'u1').reshape(-1, H, W)
+    n = min(len(times), len(frames))
+    order = np.argsort(times[:n], kind='stable')              # key frames may leave the decoder out of order
+    return times[order], frames[order]
+
+
+def load(path):
+    """Key frames of the last twelve minutes."""
+    saved = CACHE / f'{path.parent.name[:24]}__{path.stem[:60]}.npz'
+    if not saved.exists():
+        length = float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0',
+                                       str(path)], capture_output=True, check=True, text=True).stdout)
+        t, frames = grab(path, max(0, length - TAIL), TAIL + 5, 'nokey')
+        np.savez_compressed(saved, t=t, frames=frames, length=length)
+    z = np.load(saved)
+    order = np.argsort(z['t'])
+    return z['t'][order], z['frames'][order], float(z['length'])
+
+
+if __name__ == '__main__':
+    CACHE.mkdir(parents=True, exist_ok=True)
+    files = sorted(f for f in Path(sys.argv[1]).rglob('*') if f.suffix in VIDEO)
+    print('key frames', flush=True)
+    t = time.time()
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(load, files))
+    print(len(files), 'files', round(time.time() - t), 's', flush=True)
+    t = time.time()
+    with ThreadPoolExecutor(3) as pool:
+        for f, (span, decoded) in zip(files, pool.map(credits, files)):
+            print(f.parent.name[:12], f.stem[:28], load(f)[2], span and [round(v, 2) for v in span], decoded, flush=True)
+    print(round(time.time() - t), 's')
