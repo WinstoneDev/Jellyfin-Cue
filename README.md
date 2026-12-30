@@ -56,10 +56,10 @@ One viewer checked every start and end below by eye and ear, on a review page th
 | Mr. Robot, season 1 | 9 / 9 | 9 / 10 | 10 / 10 |
 | Harry Potter, first two episodes | none to find | 0 / 2 | 2 / 2 |
 
-Nothing was reported where there was nothing to find. Most cuts are within one second of the viewer's choice. The worst errors are a recap that ends 22 s too early, one that starts 8 s too early, and credits that start 6 s too early.
+Only four episodes had nothing to find in one of these columns, and nothing was reported there. Most cuts are within one second of the viewer's choice. The worst errors are a recap that ends 22 s too early, one that starts 8 s too early, and credits that start 6 s too early.
 
 > [!NOTE]
-> Read these numbers with care. The rules were improved with the help of these same answers, and the viewer saw the proposal of the engine before judging. A blind test on new series and a comparison with [Intro Skipper](https://github.com/intro-skipper/intro-skipper) are still to be done.
+> Read these numbers with care. The rules were improved with the help of these same answers, and the viewer saw the proposal of the engine before judging. One cut in five falls on the side of the story, most often by less than half a second. A blind test on new series and a comparison with [Intro Skipper](https://github.com/intro-skipper/intro-skipper) are still to be done.
 
 ## Requirements
 
