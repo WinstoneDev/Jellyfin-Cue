@@ -35,16 +35,7 @@ Cue looks at a whole season and finds where each episode has its **recap**, its 
 
 ## How it works
 
-```mermaid
-flowchart LR
-    A[Season folder] --> B[Sound<br>what repeats between episodes]
-    A --> C[Subtitles<br>lines already said]
-    A --> D[Picture<br>credits and titles]
-    B --> E[Choose the role<br>and refine each cut]
-    C --> E
-    D --> E
-    E --> F[Recap · Intro · End credits]
-```
+<p align="center"><img src=".github/assets/flow.svg" alt="Sound, subtitles and picture are combined to choose each segment and its exact cut" width="100%"></p>
 
 | | Sound | Subtitles | Picture |
 |---|---|---|---|
