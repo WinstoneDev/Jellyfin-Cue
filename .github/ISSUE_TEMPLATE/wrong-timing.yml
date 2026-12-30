@@ -1,0 +1,41 @@
+name: Wrong timing
+description: A recap, an intro or end credits missed, invented or badly placed
+labels: [timing]
+body:
+  - type: markdown
+    attributes:
+      value: Please do not attach video, sound or subtitle files.
+  - type: input
+    id: episode
+    attributes:
+      label: Series, season and episode
+      placeholder: Dexter, S01E03
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is wrong?
+      multiple: true
+      options: [Recap, Intro, End credits]
+    validations:
+      required: true
+  - type: input
+    id: found
+    attributes:
+      label: Times found by Cue
+      placeholder: 01:19.2 to 02:59.4, or nothing found
+    validations:
+      required: true
+  - type: input
+    id: right
+    attributes:
+      label: Right times
+      placeholder: 01:18.8 to 02:59.4, or there is none
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: For example dialogue over the titles, or a scene after the credits.

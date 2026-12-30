@@ -1,0 +1,17 @@
+name: Bug
+description: Cue stops, or does not run
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens?
+      description: Give the command and the full error message. Remove private folder names.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System, Python version and FFmpeg version
+    validations:
+      required: true
