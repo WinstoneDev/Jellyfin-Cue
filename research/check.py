@@ -469,6 +469,14 @@ def lone_cards():
     assert picture.places(np.array([0, 2, 4, 6, 8, 40, 50, 64, 70.]), kinds)[0] == (40, 64)
 
 
-for test in (segmentation, markov, storage, silence, cycles, alignment, roles, labelling, merging, decision, geometry, bounds, cards, scenes, whole, fusion, grounds, replayed, edges, overlaid, scene_again, rolling, season_dark, lone_cards):
+def silence():
+    """A few known lines alone do not prove a recap; a card or a sound inside it does, not one far from it."""
+    assert engine.witnesses((1., 50.), engine.SURE, [], []) == ['lines']
+    assert engine.witnesses((1., 50.), 2, [], []) == [] == engine.witnesses((1., 50.), 2, [200.], [(200., 204.)])
+    assert engine.witnesses((1., 50.), 2, [1.], [(20., 24.)]) == ['announced', 'sound']
+    assert engine.witnesses(None, 99, [1.], []) == []
+
+
+for test in (segmentation, markov, storage, silence, cycles, alignment, roles, labelling, merging, decision, geometry, bounds, cards, scenes, whole, fusion, grounds, replayed, edges, overlaid, scene_again, rolling, season_dark, lone_cards, silence):
     test()
     print('ok', test.__name__)

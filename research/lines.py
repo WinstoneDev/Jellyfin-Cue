@@ -244,6 +244,16 @@ def scenes(said, row, earlier, share=.25, jump=90, pause=25):
     return out
 
 
+def margin(row, last=HEAD):
+    """How far the known lines alone go over the penalty of recap(): under 0, they are not enough without another witness."""
+    top = total = 0.
+    marks = [GAIN if old else LOSS for x, old in row if x.start < last]
+    for w in marks:
+        total = max(0., total) + w
+        top = max(top, total)
+    return top - math.log(max(1, len(marks)) ** 2 / (2 * ALPHA))
+
+
 def recap(row, first=0., last=HEAD, clips=(), spoken=()):
     """Interval of lines whose log likelihood ratio passes the penalty, or None. Also the number of lines said before
     and the end that would remain without the last evidence, up to two lines of it.

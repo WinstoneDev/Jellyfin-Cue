@@ -26,6 +26,7 @@ CLOSED = 1.                                                  # shortest dark tha
 CARDS = 20                                                   # seconds where the card that announces a recap is searched
 FAR = 30                                                     # seconds from the last old line to the dark, if the season ends its recaps so
 SOON = 45                                                    # latest first old line of a recap that opens its episode
+SURE = 10                                                    # margin of known lines that needs no other witness: 1 % of story passes it
 QUIET = .001                                                 # level of a silent tenth of a second: -60 dB
 
 
@@ -123,6 +124,15 @@ def finish(path, found, opening, said=(), enough=lambda t: False, scenes=(), rea
         dark = picture.longest_dark(t, picture.kind(more))
     end = landing(dark, said) if dark else again[0] if again else found[1]
     return (found[0], end, found[2]), frames[kinds == picture.CARD]
+
+
+def witnesses(found, margin, spoken, clips):
+    """What proves a recap: enough known lines, an announcement read or seen, sound of an earlier episode inside it."""
+    if not found:
+        return []
+    a, b = found[:2]
+    return [name for name, here in (('lines', margin >= SURE), ('announced', any(a - lines.LEAD <= t < b for t in spoken)),
+                                    ('sound', any(x < b and y > a for x, y in clips))) if here]
 
 
 def open_ended(found, closed, scenes):
@@ -273,8 +283,11 @@ def analyse(files, workers=4, clock=None, past=()):
         left = open_ended([e['recap'] for e in out], [found for found, _ in ends], played)
         for k, end in zip(left, pool.map(lambda k: close(k, FAR), left)):
             ends[k] = end
-        for e, (found, _) in zip(out, ends):
-            e['recap'] = found
+        for k, (e, (found, _)) in enumerate(zip(out, ends)):
+            e['recap'], e['margin'] = found, round(lines.margin(asked[k][0]), 1)
+            e['witness'] = witnesses(found, e['margin'], asked[k][1], asked[k][2])
+            if not e['witness']:                             # a doubt is not shown to the viewer
+                e['recap'] = None
         shown = [c for _, c in ends if c is not None and len(c)]
         alone = [k for k, e in enumerate(out) if not e['opening'] and not e['recap']] if len(shown) > 1 else []
         for k, found in zip(alone, pool.map(lambda k: picture.titles(files[k], shown, spoken[k]), alone)):
