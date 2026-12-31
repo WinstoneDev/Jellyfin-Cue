@@ -97,11 +97,13 @@ def common(episodes, least=3):
     return shape, [None if h is None else float(t[h]) for h in hits]
 
 
-def first_seconds(path, seconds):
-    """Times and outlines of the first pictures, and time of the first one that is not black."""
-    t, frames = picture.grab(path, 0, seconds)
-    lit = np.flatnonzero(picture.kind(frames) != picture.BLACK)
-    return t[::STEP], outlines(frames[::STEP]), float(t[lit[0]]) if len(lit) else 0.
+def first_seconds(path, seconds, plane='gray'):
+    """Times and outlines of the first pictures, and when a picture comes out of the dark: first one, then after each pause."""
+    t, frames = picture.grab(path, 0, seconds, plane=plane)
+    lit = np.r_[False, picture.kind(frames) != picture.BLACK, False]
+    edge = np.flatnonzero(np.diff(lit)).reshape(-1, 2)
+    out = [float(t[a]) for k, (a, _) in enumerate(edge) if not k or t[a] - t[edge[k - 1][1]] >= picture.DARK]
+    return t[::STEP], outlines(frames[::STEP]), out or [0.]
 
 
 def few(path, start, stop):

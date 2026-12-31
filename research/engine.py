@@ -25,6 +25,7 @@ CLIP = 1.                                                    # shortest run of s
 CLOSED = 1.                                                  # shortest dark that closes a recap before its last old line
 TAILED = 10                                                  # seconds from the last clip of a recap to its dark, if the clip is long
 CARDS = 20                                                   # seconds where the card that announces a recap is searched
+SOON = 45                                                    # latest first old line of a recap that opens its episode
 QUIET = .001                                                 # level of a silent tenth of a second: -60 dB
 
 
@@ -137,14 +138,28 @@ def announced(files, out, again, workers):
     if not found:
         return
     at = [found[1][k] or overlay.where(found[0], *starts[k][:2]) for k in range(len(files))]
+    known = [k for k, t in enumerate(at) if t is not None]
+    colour = overlay.coloured([files[k] for k in known], [at[k] for k in known]) if 3 <= len(known) < len(at) else None
+    if colour:
+        with ThreadPoolExecutor(workers) as pool:
+            at = list(pool.map(lambda k: at[k] if at[k] is not None else overlay.where(
+                colour[0], *overlay.first_seconds(files[k], CARDS, colour[1])[:2]), range(len(files))))
     with_recap = [e['recap'] is not None for e, t in zip(out, at) if t is not None]
     if sum(with_recap) < 2 * len(with_recap) / 3:              # the logo of a studio
         return
     for k, e in enumerate(out):
-        if at[k] is not None and not e['recap']:
-            e['recap'] = again(k, at[k])
-        if e['recap'] and e['recap'][0] < CARDS:              # nothing is shown before it
-            e['recap'] = (min(e['recap'][0], starts[k][2]), *e['recap'][1:])
+        if at[k] is not None:                                 # the card may come before the first known line
+            e['recap'] = again(k, at[k]) or e['recap']
+        if e['recap'] and e['recap'][0] < CARDS:              # nothing is shown before it but a dedication, then dark
+            card = min(e['recap'][0], at[k] or CARDS)
+            e['recap'] = (min(e['recap'][0], max([a for a in starts[k][2] if a <= card], default=starts[k][2][0])), *e['recap'][1:])
+    first = [k for k, e in enumerate(out) if e['recap'] and e['recap'][0] <= starts[k][2][-1]]
+    with_recap = sum(e['recap'] is not None for e in out)
+    if len(first) >= 3 and 4 * len(first) >= 3 * with_recap:  # what opens the other episodes opens this one
+        for k, e in enumerate(out):
+            after = e['recap'] and e['opening'] and e['opening'][0] < e['recap'][0]
+            if e['recap'] and k not in first and not after and e['recap'][0] < SOON:
+                e['recap'] = (starts[k][2][0], *e['recap'][1:])
 
 
 def overlaid(files, out, workers):
@@ -240,7 +255,10 @@ def analyse(files, workers=4, clock=None, past=()):
     start = time.perf_counter()
     few = 2 * sum(e['opening'] is not None for e in out) < len(out)
     if few:
-        announced(files, out, lambda k, t: find_recap(asked[k][0], asked[k][1] + [t], *asked[k][2:]), workers)
+        def again(k, t):
+            asked[k][1].append(t)                            # it counts too when the end is searched
+            return find_recap(*asked[k])
+        announced(files, out, again, workers)
     with ThreadPoolExecutor(workers) as pool:
         ends = list(pool.map(lambda v: finish(
             v[0], v[1]['recap'], v[1]['opening'], [(x.start, x.end) for x in v[2][2] or []],

@@ -428,6 +428,20 @@ def overlaid():
     assert lines.recap(row)[1] >= lines.recap(row)[3]
 
 
-for test in (segmentation, markov, storage, silence, cycles, alignment, roles, labelling, merging, decision, geometry, bounds, cards, scenes, whole, fusion, grounds, replayed, edges, overlaid):
+def scene_again():
+    """A scene played again comes from one place; the clips of a recap come from many."""
+    rng = np.random.default_rng(5)
+    word = lambda: ''.join(rng.choice(list('abcdefghijklmnopqrstuvwxyz'), 20))
+    line = lambda t, key: lines.Line(t, t + 2, key, True, False)
+    before = [[line(4. * k, word()) for k in range(200)] for _ in range(3)]
+    clips = [line(3. * k, before[k % 3][11 + 37 * k % 180].key) for k in range(10)]
+    scene = [line(40. + 4 * k, before[1][100 + k].key) for k in range(8)]
+    new = [line(80. + 4 * k, word()) for k in range(20)]
+    row = [(x, True) for x in clips + scene] + [(x, False) for x in new]
+    assert lines.scenes(clips + scene + new, row, before) == [(40., 70.)]
+    assert lines.scenes(clips + new, row, before) == []
+
+
+for test in (segmentation, markov, storage, silence, cycles, alignment, roles, labelling, merging, decision, geometry, bounds, cards, scenes, whole, fusion, grounds, replayed, edges, overlaid, scene_again):
     test()
     print('ok', test.__name__)
