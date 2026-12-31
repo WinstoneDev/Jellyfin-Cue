@@ -15,7 +15,8 @@ import numpy as np
 CACHE = Path(__file__).parent / '.cache' / 'picture'
 VIDEO = {'.mkv', '.mp4', '.avi', '.m4v'}
 W, H, TAIL = 320, 180, 720
-DECODER = None                                              # hardware decoder of ffmpeg where few frames are read: d3d11va, vaapi, qsv
+DECODER = None                                              # hardware decoder of ffmpeg: vaapi for all, d3d11va or qsv where few frames are read
+ON_CHIP = 'scale_vaapi=w=1280:h=720:format=nv12,hwdownload,format=nv12,'            # smaller before it leaves the chip: the copy is what costs
 
 LONG_GAP, SCENE, FADE = 10.5, 8, .2                          # seconds
 CLOSE, LASTING = 60, 20                                      # seconds to the end of the file; longer than a screen of the story
@@ -383,16 +384,25 @@ def titles(path, shown, spoken):
     return first_titles(t, kinds, like >= TWIN, spoken)
 
 
+def chip():
+    """Options of ffmpeg to decode on the chip and keep the pictures there."""
+    return ['-hwaccel', 'vaapi', '-hwaccel_output_format', 'vaapi']
+
+
 def grab(path, start, seconds, skip='none', plane='gray'):
     """Times and small grey frames between two instants. skip: 'nokey' for key frames only, 'none' for every frame.
 
     plane: 'gray', or 'v' and 'u' for how red or blue the picture is, whatever its light."""
-    hardware = ['-hwaccel', DECODER] if DECODER and skip != 'none' else []
-    run = subprocess.run(['ffmpeg', '-hide_banner', '-nostdin', *hardware, '-skip_frame', skip, '-copyts',
-                          '-ss', f'{start:.3f}', '-i', str(path), '-to', f'{start + seconds:.3f}', '-map', '0:v:0', '-an', '-sn',
-                          '-vf', f'scale={W}:{H}:flags=area,format=gray,showinfo' if plane == 'gray'
-                          else f'format=yuv420p,extractplanes={plane},scale={W}:{H}:flags=area,showinfo', '-fps_mode', 'passthrough',
-                          '-f', 'rawvideo', '-'], capture_output=True, check=True)
+    def read(hardware, first=''):
+        return subprocess.run(['ffmpeg', '-hide_banner', '-nostdin', *hardware, '-skip_frame', skip, '-copyts',
+                               '-ss', f'{start:.3f}', '-i', str(path), '-to', f'{start + seconds:.3f}', '-map', '0:v:0', '-an', '-sn',
+                               '-vf', first + (f'scale={W}:{H}:flags=area,format=gray,showinfo' if plane == 'gray'
+                               else f'format=yuv420p,extractplanes={plane},scale={W}:{H}:flags=area,showinfo'), '-fps_mode', 'passthrough',
+                               '-f', 'rawvideo', '-'], capture_output=True, check=not first)
+
+    run = read(chip(), ON_CHIP) if DECODER == 'vaapi' else None
+    if run is None or run.returncode or not run.stdout:      # a codec the chip does not know
+        run = read(['-hwaccel', DECODER] if DECODER and skip != 'none' and run is None else [])
     times = np.array([float(t) for t in re.findall(rb'\bpts_time:\s*(-?[\d.]+)', run.stderr)])
     frames = np.frombuffer(run.stdout, 'u1').reshape(-1, H, W)
     n = min(len(times), len(frames))
@@ -404,13 +414,24 @@ def follow(path, start, seconds, planes, step):
     """One picture in `step`, in several planes, as they are decoded: its time and its frames.
 
     The caller stops when it has seen enough, and the decoding stops with it."""
+    seen = False
+    if DECODER == 'vaapi':
+        for found in stream(path, start, seconds, planes, step, True):
+            seen = True
+            yield found
+    if not seen:                                             # no chip, or a codec it does not know
+        yield from stream(path, start, seconds, planes, step)
+
+
+def stream(path, start, seconds, planes, step, on_chip=False):
+    """What follow() gives, decoded on the chip or not."""
     small = f'scale={W}:{H}:flags=area,format=gray'
     names = ''.join(f'[p{k}]' for k in range(len(planes)))
-    graph = f"[0:v:0]select='not(mod(n,{step}))',showinfo,split={len(planes)}{names}"
+    graph = f"[0:v:0]select='not(mod(n,{step}))',{ON_CHIP if on_chip else ''}showinfo,split={len(planes)}{names}"
     for k, plane in enumerate(planes):
         graph += f';[p{k}]' + ('' if plane == 'gray' else f'format=yuv420p,extractplanes={plane},') + f'{small}[q{k}]'
     graph += ';' + names.replace('p', 'q') + (f'vstack={len(planes)}' if len(planes) > 1 else 'null') + '[out]'
-    run = subprocess.Popen(['ffmpeg', '-hide_banner', '-nostdin', '-copyts', '-ss', f'{start:.3f}', '-i', str(path),
+    run = subprocess.Popen(['ffmpeg', '-hide_banner', '-nostdin', *(chip() if on_chip else []), '-copyts', '-ss', f'{start:.3f}', '-i', str(path),
                             '-to', f'{start + seconds:.3f}', '-filter_complex', graph, '-map', '[out]',
                             '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     times = queue.Queue()

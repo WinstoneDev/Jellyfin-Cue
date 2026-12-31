@@ -79,7 +79,7 @@ Cue was ahead on recaps, Intro Skipper on intros: its lead of 11 comes from the 
 |---|---|
 | **Processor** | Intel N100, 4 cores (UGREEN DXP2800) |
 | **Memory** | 8 GB installed, about 630 MB used by the engine |
-| **Graphics** | not needed |
+| **Graphics** | not needed, but 1.4 to 2.4 times faster with one that supports VAAPI (tested on the N100) |
 | **System** | Debian 12. Also runs on Windows 11 |
 | **Software** | Python 3.11 with NumPy, FFmpeg 7.1 |
 
@@ -88,15 +88,14 @@ Weaker machines have not been tried, so the true minimum is not known yet. If yo
 <details>
 <summary><b>Time for a whole season on this machine</b></summary>
 
-Four files at a time, nothing stored before. Measured with an earlier version of the engine, to be measured again.
+Four files at a time, nothing stored before, videos on hard disks.
 
-| Season | Episodes | Hours of video | Time |
-|---|---|---|---|
-| Dexter, season 1 | 12 | 10.9 | 6 min 01 s |
-| Dexter, season 2 | 12 | 10.6 | 5 min 44 s |
-| Dexter, season 3 | 12 | 10.5 | 7 min 25 s |
-| Mr. Robot, season 1 | 10 | 8.1 | 10 min 56 s |
-| Mr. Robot, season 2 | 12 | 9.9 | 16 min 32 s |
+| Season | Episodes | Hours of video | Processor | With the graphics chip |
+|---|---|---|---|---|
+| Mr. Robot, season 2 (1080p) | 12 | 9.9 | 17 min 51 s | **8 min 55 s** |
+| Dexter, season 2 (1080p) | 12 | 10.6 | 7 min 44 s | **5 min 22 s** |
+| Dark, season 1 (4K) | 10 | 8.3 | 16 min 08 s | **8 min 20 s** |
+| Andor, season 1 (4K) | 12 | 9.1 | 14 min 08 s | **6 min 00 s** |
 
 Mr. Robot takes longer because it has no opening: the title has to be searched in the picture.
 
@@ -130,7 +129,7 @@ python engine.py <season folder> [files at a time] [hardware decoder]
 ```
 
 - **Files at a time**: 4 by default.
-- **Hardware decoder**: a name known to FFmpeg, such as `vaapi`, `qsv` or `d3d11va`. For now it only serves for the key frames.
+- **Hardware decoder**: `vaapi` on Linux reads every picture on the graphics chip. Other names known to FFmpeg, such as `qsv` or `d3d11va`, only serve for the key frames for now.
 
 </details>
 
@@ -140,10 +139,10 @@ python engine.py <season folder> [files at a time] [hardware decoder]
 - [x] Intros, recaps and end credits on real seasons
 - [x] Titles drawn over a scene
 - [x] Page to review each cut by eye and ear
-- [ ] Hardware decoding for the whole picture stage
+- [x] Hardware decoding for the whole picture stage (VAAPI)
 - [x] Test on two unseen series, comparison with Intro Skipper
 - [ ] Confirm the corrected rules on another unseen series
-- [ ] Jellyfin plugin, with skip buttons
+- [ ] Jellyfin plugin, with skip buttons, which follows the hardware acceleration chosen in Jellyfin and runs when nobody is watching
 - [ ] Version 1.0
 - [ ] Optional local assistant that reviews doubtful results
 
