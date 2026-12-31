@@ -2,9 +2,11 @@
 
 First only the key frames of the last twelve minutes, then every frame around the change that matters.
 """
+import queue
 import re
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -289,6 +291,40 @@ def grab(path, start, seconds, skip='none', plane='gray'):
     n = min(len(times), len(frames))
     order = np.argsort(times[:n], kind='stable')              # key frames may leave the decoder out of order
     return times[order], frames[order]
+
+
+def follow(path, start, seconds, planes, step):
+    """One picture in `step`, in several planes, as they are decoded: its time and its frames.
+
+    The caller stops when it has seen enough, and the decoding stops with it."""
+    small = f'scale={W}:{H}:flags=area,format=gray'
+    names = ''.join(f'[p{k}]' for k in range(len(planes)))
+    graph = f"[0:v:0]select='not(mod(n,{step}))',showinfo,split={len(planes)}{names}"
+    for k, plane in enumerate(planes):
+        graph += f';[p{k}]' + ('' if plane == 'gray' else f'format=yuv420p,extractplanes={plane},') + f'{small}[q{k}]'
+    graph += ';' + names.replace('p', 'q') + (f'vstack={len(planes)}' if len(planes) > 1 else 'null') + '[out]'
+    run = subprocess.Popen(['ffmpeg', '-hide_banner', '-nostdin', '-copyts', '-ss', f'{start:.3f}', '-i', str(path),
+                            '-to', f'{start + seconds:.3f}', '-filter_complex', graph, '-map', '[out]',
+                            '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    times = queue.Queue()
+
+    def listen():
+        for line in run.stderr:
+            found = re.search(rb'\bpts_time:\s*(-?[\d.]+)', line)
+            if found:
+                times.put(float(found[1]))
+    reader = threading.Thread(target=listen, daemon=True)
+    reader.start()
+    try:
+        size = W * H * len(planes)
+        while len(data := run.stdout.read(size)) == size:
+            yield times.get(timeout=60), np.frombuffer(data, 'u1').reshape(len(planes), H, W)
+    finally:
+        run.kill()
+        run.wait()
+        reader.join()
+        run.stdout.close()
+        run.stderr.close()
 
 
 def load(path):

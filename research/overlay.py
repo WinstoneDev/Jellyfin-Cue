@@ -12,7 +12,8 @@ SEEN = .25                                                   # drawing common to
 PAIRS, OFTEN = 6, .02                                        # pairs kept for two episodes, share of pictures of a mere set
 THIN = .5                                                    # seconds between two pictures kept
 APART = 10                                                   # seconds between two different pictures
-STEP, CHUNK, AROUND = 6, 30, 15                              # pictures skipped, seconds decoded at once, longest half title
+STEP, AROUND = 6, 15                                         # pictures skipped, longest half title
+ROWS = (picture.H - 4) // 2                                  # rows of cells in a picture
 
 
 def box(x, r):
@@ -40,10 +41,22 @@ def outlines(frames):
     return np.concatenate(out) if out else np.zeros((0, 1), 'c8')
 
 
-def likeness(drawing, z):
-    """Mean agreement on the outlines of the drawing alone: 1 for the same drawing, about 0 for another picture."""
+def in_place(drawing, z):
+    """Agreement on the outlines of the drawing alone, where it was learnt: enough to learn it, and much faster."""
     at = np.flatnonzero(drawing)
     return (z[:, at] @ drawing[at].conj()).real / max(1, len(at))
+
+
+def likeness(drawing, z):
+    """Best agreement on the outlines of the drawing alone, wherever it is: 1 for the same drawing, under .1 for another picture.
+
+    A title may roll up the screen, and black bars move it by a few pixels."""
+    if not len(z):
+        return np.zeros(0)
+    size = 2 * ROWS, z.shape[1] // ROWS                      # room to leave by the top or the bottom, not by the sides
+    sought = np.fft.fft2(drawing.reshape(ROWS, -1), size).conj()
+    out = [np.fft.ifft2(np.fft.fft2(x.reshape(ROWS, -1), size) * sought).real.max() for x in z]
+    return np.array(out) / max(1, np.count_nonzero(drawing))
 
 
 def drawing(z, least):
@@ -84,7 +97,7 @@ def common(episodes, least=3):
                 s[np.ix_(np.abs(t[i] - t[i[p]]) < APART, np.abs(t[j] - t[j[q]]) < APART)] = -np.inf
     best = None
     for shape in made:
-        s = likeness(shape, z)
+        s = in_place(shape, z)
         top = np.array([s[who == k].max(initial=0) for k in range(len(seen))])
         score = (top >= HIT).sum(), top.sum()
         if score[0] >= least and (s >= HIT).sum() < max(OFTEN * len(s), 4 * len(seen)) and (best is None or score > best[0]):
@@ -131,14 +144,14 @@ def coloured(files, at, least=3):
     return best
 
 
-def scan(path, shape, start, stop, plane='gray'):
-    """First time the drawing is seen between two instants, reading every picture until then, or None."""
-    while start < stop:
-        t, frames = picture.grab(path, start, min(CHUNK, stop - start), plane=plane)
-        s = likeness(shape, outlines(frames[::STEP]))
-        if (s >= SEEN).any():
-            return float(t[::STEP][np.argmax(s)])
-        start += CHUNK
+def scan(path, shapes, start, stop):
+    """First time a drawing is seen between two instants and its plane, or None. All planes are read in one decoding.
+
+    shapes: the drawing in each plane, 'gray' and maybe a colour."""
+    for t, frames in picture.follow(path, start, stop - start, list(shapes), STEP):
+        for x, (plane, shape) in zip(frames, shapes.items()):
+            if likeness(shape, outlines(x[None]))[0] >= SEEN:
+                return t, plane
     return None
 
 
@@ -147,7 +160,7 @@ def edges(path, shape, at, plane='gray'):
     t, frames = picture.grab(path, max(0, at - AROUND), at + AROUND - max(0, at - AROUND), plane=plane)
     s = likeness(shape, outlines(frames))
     k = np.argmax(np.where(np.abs(t - at) < 1, s, -1))
-    on = s >= s[k] / 2
+    on = s >= s[k] / 4                                       # it may roll in and out, or fade
     a = b = k
     while a and on[max(0, a - 5):a].any():                   # a cut or a flash may hide it for a few pictures
         a -= 1

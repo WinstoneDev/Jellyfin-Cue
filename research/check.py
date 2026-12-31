@@ -442,6 +442,18 @@ def scene_again():
     assert lines.scenes(clips + new, row, before) == []
 
 
-for test in (segmentation, markov, storage, silence, cycles, alignment, roles, labelling, merging, decision, geometry, bounds, cards, scenes, whole, fusion, grounds, replayed, edges, overlaid, scene_again):
+def rolling():
+    """A title is recognised when it is moved or rolls up the screen, and another drawing is not."""
+    rng = np.random.default_rng(6)
+    rows, columns = overlay.ROWS, (picture.W - 4) // 2
+    shape = np.zeros((rows, columns), 'c8')
+    shape[30:45, 20:120] = np.exp(2j * np.pi * rng.random((15, 100)))
+    moved = np.stack([np.roll(shape, k, 0) for k in (0, -2, -20, 25)]).reshape(4, -1)
+    other = np.exp(2j * np.pi * rng.random((2, rows * columns))).astype('c8')
+    assert (overlay.likeness(shape.ravel(), moved) > .99).all()
+    assert (overlay.likeness(shape.ravel(), other) < overlay.SEEN).all()
+
+
+for test in (segmentation, markov, storage, silence, cycles, alignment, roles, labelling, merging, decision, geometry, bounds, cards, scenes, whole, fusion, grounds, replayed, edges, overlaid, scene_again, rolling):
     test()
     print('ok', test.__name__)

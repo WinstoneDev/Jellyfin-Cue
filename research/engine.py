@@ -168,24 +168,20 @@ def overlaid(files, out, workers):
             return
         shape, at = found
 
-        def one(k, shape=shape, plane='gray'):
+        known = [k for k, t in enumerate(at) if t is not None]
+        lost = [k for k, e in enumerate(out) if at[k] is None and not e['opening']]
+        colour = overlay.coloured([files[k] for k in known], [at[k] for k in known]) if lost else None
+        shapes = dict([('gray', shape)] + ([colour[::-1]] if colour else []))
+
+        def one(k):
             if out[k]['opening']:
                 return None
-            t = at[k] if at[k] is not None else overlay.scan(files[k], shape, after[k], HEAD, plane)
-            return None if t is None else overlay.edges(files[k], shape, t, plane)
+            seen = (at[k], 'gray') if at[k] is not None else overlay.scan(files[k], shapes, after[k], HEAD)
+            return seen and overlay.edges(files[k], shapes[seen[1]], *seen)
 
-        def keep(spans):
-            for e, span in zip(out, spans):
-                if span:
-                    e['opening'], e['title'] = span, True
-
-        keep(pool.map(one, range(len(files))))
-        known = [k for k, e in enumerate(out) if e.get('title')]
-        lost = [k for k, e in enumerate(out) if not e['opening']]
-        # one second after the first picture: the letters are all there
-        colour = lost and len(known) >= 3 and overlay.coloured([files[k] for k in known], [out[k]['opening'][0] + 1 for k in known])
-        if colour:
-            keep(pool.map(lambda k: one(k, *colour) if k in lost else None, range(len(files))))
+        for e, span in zip(out, pool.map(one, range(len(files)))):
+            if span:
+                e['opening'], e['title'] = span, True
 
 
 def season_before(folder):
