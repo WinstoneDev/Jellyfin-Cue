@@ -65,6 +65,13 @@ def best_run(kinds):
     return found
 
 
+def places(t, kinds):
+    """Where cards may follow each other unseen: between two story pictures, with a card in between. Longest first."""
+    story = np.r_[np.flatnonzero(kinds == STORY), len(t) - 1]
+    out = [(float(t[a]), float(t[b])) for a, b in zip(story, story[1:]) if (kinds[a + 1:b] == CARD).any()]
+    return sorted(out, key=lambda v: v[0] - v[1])
+
+
 def seconds_of_story(t, kinds):
     """Total time during which the picture shown is story."""
     return float(np.diff(t)[kinds[:-1] == STORY].sum())
@@ -113,10 +120,15 @@ def credits(path):
 
     run = best_run(kinds)
     if run is None or t[run[1]] < length - 60:               # key frames too sparse, or a screen in the story: look at
-        at, seen = (v[::12] for v in look(max(0, length - 60), length + 1))                   # the last minute
-        late = best_run(seen)
-        if late and (run is None or at[late[1]] - at[late[0]] > t[run[1]] - t[run[0]]):       # longest shown wins
-            t, kinds, run = at, seen, late
+        shown = t[run[1]] - t[run[0]] if run else 0          # the last minute, then between the story pictures around a
+        for a, b in [(max(0, length - 60), length + 1)] + places(t, kinds)[:3]:               # card: longest shown wins
+            if b - a > shown:
+                at, seen = (v[::12] for v in look(a, b))
+                late = best_run(seen)
+                if late and at[late[1]] - at[late[0]] > shown:
+                    shown, best = at[late[1]] - at[late[0]], (at, seen, late)
+        if run is None or shown > t[run[1]] - t[run[0]]:
+            t, kinds, run = best if shown else (t, kinds, run)
     run = run and split(t, kinds, run, look)
     if run is None:
         return None, decoded

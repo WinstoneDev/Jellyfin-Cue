@@ -24,6 +24,7 @@ ETA = .466                                                   # tempering measure
 CLIP = 1.                                                    # shortest run of sound that counts as a clip
 CLOSED = 1.                                                  # shortest dark that closes a recap before its last old line
 CARDS = 20                                                   # seconds where the card that announces a recap is searched
+FAR = 30                                                     # seconds from the last old line to the dark, if the season ends its recaps so
 SOON = 45                                                    # latest first old line of a recap that opens its episode
 QUIET = .001                                                 # level of a silent tenth of a second: -60 dB
 
@@ -93,7 +94,7 @@ def landing(dark, said=()):
     return (dark[0] + stop) / 2
 
 
-def finish(path, found, opening, said=(), enough=lambda t: False, scenes=()):
+def finish(path, found, opening, said=(), enough=lambda t: False, scenes=(), reach=picture.AFTER):
     """Recap closed in the dark that follows its last line, and the cards shown between there and the opening.
 
     Clips follow each other without a long dark, so the first one closes the recap, even if old lines come back later:
@@ -109,7 +110,7 @@ def finish(path, found, opening, said=(), enough=lambda t: False, scenes=()):
             dark = picture.longest_dark(t, picture.kind(frames))
             if dark and dark[1] - dark[0] >= CLOSED:
                 return (found[0], landing(dark, said), found[2]), None
-    stop = found[1] + picture.AFTER
+    stop = found[1] + reach
     if opening and found[0] < opening[0]:
         stop = min(stop, opening[0] + 1)
     start = max(found[0], found[1] - picture.BEFORE)
@@ -122,6 +123,16 @@ def finish(path, found, opening, said=(), enough=lambda t: False, scenes=()):
         dark = picture.longest_dark(t, picture.kind(more))
     end = landing(dark, said) if dark else again[0] if again else found[1]
     return (found[0], end, found[2]), frames[kinds == picture.CARD]
+
+
+def open_ended(found, closed, scenes):
+    """Recaps that no dark closed, in a season where a dark closes three others out of four: it may come later.
+
+    A recap that runs into a scene played again has no dark, and is left alone."""
+    recaps = [k for k, e in enumerate(found) if e]
+    left = [k for k in recaps if closed[k][1] == found[k][1]]
+    left = [k for k in left if not any(found[k][0] < a < found[k][1] for a, _ in scenes[k])]
+    return left if len(recaps) >= 4 and 4 * len(left) <= len(recaps) else []
 
 
 def announced(files, out, again, workers):
@@ -252,10 +263,16 @@ def analyse(files, workers=4, clock=None, past=()):
             asked[k][1].append(t)                            # it counts too when the end is searched
             return find_recap(*asked[k])
         announced(files, out, again, workers)
+
+    def close(k, reach=picture.AFTER):
+        return finish(files[k], out[k]['recap'], out[k]['opening'], [(x.start, x.end) for x in episodes[k][2] or []],
+                      lambda t: lines.recap(asked[k][0], 0., t, asked[k][2], asked[k][1]) is not None, played[k], reach)
+
     with ThreadPoolExecutor(workers) as pool:
-        ends = list(pool.map(lambda v: finish(
-            v[0], v[1]['recap'], v[1]['opening'], [(x.start, x.end) for x in v[2][2] or []],
-            lambda t: lines.recap(v[3][0], 0., t, v[3][2], v[3][1]) is not None, v[4]), zip(files, out, episodes, asked, played)))
+        ends = list(pool.map(lambda k: close(k), range(len(files))))
+        left = open_ended([e['recap'] for e in out], [found for found, _ in ends], played)
+        for k, end in zip(left, pool.map(lambda k: close(k, FAR), left)):
+            ends[k] = end
         for e, (found, _) in zip(out, ends):
             e['recap'] = found
         shown = [c for _, c in ends if c is not None and len(c)]

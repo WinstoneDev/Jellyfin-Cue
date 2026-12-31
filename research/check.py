@@ -454,6 +454,21 @@ def rolling():
     assert (overlay.likeness(shape.ravel(), other) < overlay.SEEN).all()
 
 
-for test in (segmentation, markov, storage, silence, cycles, alignment, roles, labelling, merging, decision, geometry, bounds, cards, scenes, whole, fusion, grounds, replayed, edges, overlaid, scene_again, rolling):
+def season_dark():
+    """The recap left open is searched further only if a dark closes the others, and no scene is played again in it."""
+    found = [(1., 50.)] * 5
+    closed = [(1., 52.)] * 4 + [(1., 50.)]
+    assert engine.open_ended(found, closed, [[]] * 5) == [4]
+    assert engine.open_ended(found, closed, [[]] * 4 + [[(30., 50.)]]) == []
+    assert engine.open_ended(found, [(1., 50.)] * 5, [[]] * 5) == []
+
+
+def lone_cards():
+    """Cards that follow each other between two story pictures are found even if one key picture shows them."""
+    kinds = np.array([0, 2, 0, 2, 0, 0, 2, 0, 0], 'i1')
+    assert picture.places(np.array([0, 2, 4, 6, 8, 40, 50, 64, 70.]), kinds)[0] == (40, 64)
+
+
+for test in (segmentation, markov, storage, silence, cycles, alignment, roles, labelling, merging, decision, geometry, bounds, cards, scenes, whole, fusion, grounds, replayed, edges, overlaid, scene_again, rolling, season_dark, lone_cards):
     test()
     print('ok', test.__name__)
