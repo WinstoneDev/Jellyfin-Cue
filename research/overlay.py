@@ -116,10 +116,23 @@ def where(shape, t, z):
     return float(t[np.argmax(s)]) if len(s) and s.max() >= SEEN else None
 
 
-def scan(path, shape, start, stop):
+def coloured(files, at, least=3):
+    """The drawing in the colour plane that shows it best, learnt where the grey pictures have found it, or None.
+
+    A dark red title on a dark scene has no outline in grey."""
+    best = None
+    for plane in 'vu':
+        z = np.stack([outlines(picture.grab(f, t, .5, plane=plane)[1][::STEP]).mean(0) for f, t in zip(files, at)])
+        shape = drawing(z, AGREE)
+        if len(z) >= least and np.count_nonzero(shape) >= AREA and (best is None or np.count_nonzero(shape) > np.count_nonzero(best[0])):
+            best = shape, plane
+    return best
+
+
+def scan(path, shape, start, stop, plane='gray'):
     """First time the drawing is seen between two instants, reading every picture until then, or None."""
     while start < stop:
-        t, frames = picture.grab(path, start, min(CHUNK, stop - start))
+        t, frames = picture.grab(path, start, min(CHUNK, stop - start), plane=plane)
         s = likeness(shape, outlines(frames[::STEP]))
         if (s >= SEEN).any():
             return float(t[::STEP][np.argmax(s)])
@@ -127,9 +140,9 @@ def scan(path, shape, start, stop):
     return None
 
 
-def edges(path, shape, at):
+def edges(path, shape, at, plane='gray'):
     """First picture with the drawing and first one without it, around an instant where it is seen."""
-    t, frames = picture.grab(path, max(0, at - AROUND), at + AROUND - max(0, at - AROUND))
+    t, frames = picture.grab(path, max(0, at - AROUND), at + AROUND - max(0, at - AROUND), plane=plane)
     s = likeness(shape, outlines(frames))
     k = np.argmax(np.where(np.abs(t - at) < 1, s, -1))
     on = s >= s[k] / 2

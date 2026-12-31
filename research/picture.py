@@ -262,12 +262,15 @@ def titles(path, shown, spoken):
     return first_titles(t, kinds, like >= TWIN, spoken)
 
 
-def grab(path, start, seconds, skip='none'):
-    """Times and small grey frames between two instants. skip: 'nokey' for key frames only, 'none' for every frame."""
+def grab(path, start, seconds, skip='none', plane='gray'):
+    """Times and small grey frames between two instants. skip: 'nokey' for key frames only, 'none' for every frame.
+
+    plane: 'gray', or 'v' and 'u' for how red or blue the picture is, whatever its light."""
     hardware = ['-hwaccel', DECODER] if DECODER and skip != 'none' else []
     run = subprocess.run(['ffmpeg', '-hide_banner', '-nostdin', *hardware, '-skip_frame', skip, '-copyts',
                           '-ss', f'{start:.3f}', '-i', str(path), '-to', f'{start + seconds:.3f}', '-map', '0:v:0', '-an', '-sn',
-                          '-vf', f'scale={W}:{H}:flags=area,format=gray,showinfo', '-fps_mode', 'passthrough',
+                          '-vf', f'scale={W}:{H}:flags=area,format=gray,showinfo' if plane == 'gray'
+                          else f'format=yuv420p,extractplanes={plane},scale={W}:{H}:flags=area,showinfo', '-fps_mode', 'passthrough',
                           '-f', 'rawvideo', '-'], capture_output=True, check=True)
     times = np.array([float(t) for t in re.findall(rb'\bpts_time:\s*(-?[\d.]+)', run.stderr)])
     frames = np.frombuffer(run.stdout, 'u1').reshape(-1, H, W)
