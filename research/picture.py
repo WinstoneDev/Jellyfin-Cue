@@ -18,6 +18,7 @@ W, H, TAIL = 320, 180, 720
 DECODER = None                                              # hardware decoder of ffmpeg where few frames are read: d3d11va, vaapi, qsv
 
 LONG_GAP, SCENE, FADE = 10.5, 8, .2                          # seconds
+CLOSE, LASTING = 60, 20                                      # seconds to the end of the file; longer than a screen of the story
 STORY, BLACK, CARD = 0, 1, 2
 LATE, PAGES, SAME, NEAR = 300, 35, .6, .35                  # seconds, then likeness of two grounds
 
@@ -63,6 +64,11 @@ def best_run(kinds):
             if cards > best:
                 best, found = cards, (start, k)
     return found
+
+
+def proved(first, last, length):
+    """A screen of text in the story is shorter than credits. Only what ends the file may be short."""
+    return length - last <= CLOSE or last - first >= LASTING
 
 
 def places(t, kinds):
@@ -160,7 +166,8 @@ def credits(path):
     lit = np.flatnonzero(seen != BLACK)
     if scene is None and len(lit) and lit[-1] + 1 < len(at):  # the dark that ends the file is not shown as credits
         after = at[lit[-1] + 1]
-    return (float(first), float(after if scene is None else scene)), decoded
+    last = after if scene is None else scene
+    return (float(first), float(last)) if proved(first, last, length) else None, decoded
 
 
 def ground(frames, side=9):

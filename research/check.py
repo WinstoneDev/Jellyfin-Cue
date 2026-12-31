@@ -477,6 +477,11 @@ def silence():
     assert engine.witnesses(None, 99, [1.], []) == []
 
 
-for test in (segmentation, markov, storage, silence, cycles, alignment, roles, labelling, merging, decision, geometry, bounds, cards, scenes, whole, fusion, grounds, replayed, edges, overlaid, scene_again, rolling, season_dark, lone_cards, silence):
+def proof_of_credits():
+    """Short cards far from the end are a screen of the story."""
+    assert picture.proved(2990, 2999, 3000) and picture.proved(2700, 2723, 3000) and not picture.proved(2700, 2710, 3000)
+
+
+for test in (segmentation, markov, storage, silence, cycles, alignment, roles, labelling, merging, decision, geometry, bounds, cards, scenes, whole, fusion, grounds, replayed, edges, overlaid, scene_again, rolling, season_dark, lone_cards, silence, proof_of_credits):
     test()
     print('ok', test.__name__)
