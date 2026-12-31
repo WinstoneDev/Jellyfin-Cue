@@ -89,11 +89,11 @@ def split(t, kinds, run, look):
     return (best[0], best[-1]) if len(best) > 1 else None
 
 
-def first_story(t, kinds):
+def first_story(t, kinds, least=FADE):
     """Start of the first story that lasts, or reaches the last frame. A shorter one is a fade between two cards."""
     edge = np.flatnonzero(np.diff(np.r_[False, kinds == STORY, False])).reshape(-1, 2)
     for a, b in edge:
-        if b == len(t) or t[b] - t[a] >= FADE:
+        if b == len(t) or t[b] - t[a] >= least:
             return float(t[a])
     return None
 
@@ -131,9 +131,21 @@ def credits(path):
         at, seen = look(t[a], t[run[0]])
         if seconds_of_story(at, seen) >= SCENE:
             first = at[np.flatnonzero(seen[:-1] == STORY)[-1] + 1]
-    after = t[b + 1] if b + 1 < len(t) else length           # so is the end: stop before the first story picture
-    at, seen = look(t[b], after)
-    scene = first_story(at, seen)
+    c, at, seen = b + 1, np.zeros(0), np.zeros(0, 'i1')
+    while True:                                              # so is the end: stop before the first story that lasts
+        while c < len(t) and kinds[c] == BLACK:              # a last logo may follow the dark
+            c += 1
+        after = min(length, t[c] + 1.5) if c < len(t) else length      # a key picture may fall in a fade
+        more = look(at[-1] if len(at) else t[b], after + .001)
+        new = more[0] > (at[-1] if len(at) else -1)
+        at, seen = np.r_[at, more[0][new]], np.r_[seen, more[1][new]]
+        scene = first_story(at, seen, 1)
+        c += 1
+        if scene is not None or after >= length:
+            break
+    lit = np.flatnonzero(seen != BLACK)
+    if scene is None and len(lit) and lit[-1] + 1 < len(at):  # the dark that ends the file is not shown as credits
+        after = at[lit[-1] + 1]
     return (float(first), float(after if scene is None else scene)), decoded
 
 
