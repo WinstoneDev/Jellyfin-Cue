@@ -24,6 +24,7 @@ ETA = .466                                                   # tempering measure
 CLIP = 1.                                                    # shortest run of sound that counts as a clip
 CLOSED = 1.                                                  # shortest dark that closes a recap before its last old line
 CARDS = 20                                                   # seconds where the card that announces a recap is searched
+STEADY = 3                                                   # seconds between the recaps of a season that end alike
 FAR = 30                                                     # seconds from the last old line to the dark, if the season ends its recaps so
 SOON = 45                                                    # latest first old line of a recap that opens its episode
 SURE = 10                                                    # margin of known lines that needs no other witness: 1 % of story passes it
@@ -143,6 +144,23 @@ def open_ended(found, closed, scenes):
     left = [k for k in recaps if closed[k][1] == found[k][1]]
     left = [k for k in left if not any(found[k][0] < a < found[k][1] for a, _ in scenes[k])]
     return left if len(recaps) >= 4 and 4 * len(left) <= len(recaps) else []
+
+
+def expected(found, closed, scenes, openings, said):
+    """When the recaps of a season end at a steady distance from the opening, where to look for the dark of the others.
+
+    Gives (episode, time). said: new lines, long enough to compare. None may come between the last old line and
+    there: a scene of the story has some."""
+    dark = lambda k: closed[k][1] != found[k][1] and all(closed[k][1] != a for a, _ in scenes[k])
+    both = [k for k, e in enumerate(found) if e and openings[k] and e[1] < openings[k][0]]
+    gaps = [openings[k][0] - closed[k][1] for k in both if dark(k)]
+    if len(gaps) < 3 or 2 * len(gaps) <= len(both):
+        return []
+    gap = float(np.median(gaps))
+    if 2 * sum(abs(g - gap) <= STEADY for g in gaps) <= len(both):
+        return []
+    at = [(k, openings[k][0] - gap) for k in both if not dark(k)]
+    return [(k, t) for k, t in at if t > found[k][1] and not any(found[k][1] + .5 < a < t - STEADY for a, _ in said[k])]
 
 
 def announced(files, out, again, workers):
@@ -268,6 +286,8 @@ def analyse(files, workers=4, clock=None, past=()):
         clock.update(spent, matching=time.perf_counter() - start)
     start = time.perf_counter()
     few = 2 * sum(e['opening'] is not None for e in out) < len(out)
+    for e, end in zip(out, picture.opening_ends(files, [e['opening'] for e in out], workers)):
+        e['opening'] = e['opening'] and (e['opening'][0], end)
     if few:
         def again(k, t):
             asked[k][1].append(t)                            # it counts too when the end is searched
@@ -283,8 +303,16 @@ def analyse(files, workers=4, clock=None, past=()):
         left = open_ended([e['recap'] for e in out], [found for found, _ in ends], played)
         for k, end in zip(left, pool.map(lambda k: close(k, FAR), left)):
             ends[k] = end
+        new = [[(x.start, x.end) for x, known in row if not known] for row, *_ in asked]
+        closed = [found for found, _ in ends]
+        for k, at in expected([e['recap'] for e in out], closed, played, [e['opening'] for e in out], new):
+            t, frames = picture.grab(files[k], at - 2 * STEADY, 4 * STEADY)
+            dark = picture.longest_dark(t, picture.kind(frames))
+            if dark:
+                first, _, count = out[k]['recap'][:3]
+                ends[k] = (first, landing(dark, [(x.start, x.end) for x in episodes[k][2] or []]), count), ends[k][1]
         for k, (e, (found, _)) in enumerate(zip(out, ends)):
-            e['recap'], e['margin'] = found, round(lines.margin(asked[k][0]), 1)
+            e['recap'], e['margin'] = found, round(lines.margin(lines.one_by_scene(asked[k][0], played[k])), 1)
             e['witness'] = witnesses(found, e['margin'], asked[k][1], asked[k][2])
             if not e['witness']:                             # a doubt is not shown to the viewer
                 e['recap'] = None

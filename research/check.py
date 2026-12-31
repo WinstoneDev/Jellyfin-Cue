@@ -469,7 +469,7 @@ def lone_cards():
     assert picture.places(np.array([0, 2, 4, 6, 8, 40, 50, 64, 70.]), kinds)[0] == (40, 64)
 
 
-def silence():
+def doubtful():
     """A few known lines alone do not prove a recap; a card or a sound inside it does, not one far from it."""
     assert engine.witnesses((1., 50.), engine.SURE, [], []) == ['lines']
     assert engine.witnesses((1., 50.), 2, [], []) == [] == engine.witnesses((1., 50.), 2, [200.], [(200., 204.)])
@@ -477,11 +477,42 @@ def silence():
     assert engine.witnesses(None, 99, [1.], []) == []
 
 
+def one_scene():
+    """A scene of the story played again, whatever its length, does not prove a recap; as many lines from many places do."""
+    row = [(lines.Line(3. * k, 3. * k + 2, ('a',) * 4, True, False), k < 8) for k in range(60)]
+    assert lines.margin(row) > engine.SURE > lines.margin(lines.one_by_scene(row, [(0., 23.)]))
+    assert lines.one_by_scene(row, []) == row
+
+
 def proof_of_credits():
     """Short cards far from the end are a screen of the story."""
     assert picture.proved(2990, 2999, 3000) and picture.proved(2700, 2723, 3000) and not picture.proved(2700, 2710, 3000)
 
 
-for test in (segmentation, markov, storage, silence, cycles, alignment, roles, labelling, merging, decision, geometry, bounds, cards, scenes, whole, fusion, grounds, replayed, edges, overlaid, scene_again, rolling, season_dark, lone_cards, silence, proof_of_credits):
+def shared_end():
+    """The opening ends with the last picture the episodes share, whatever the scene after it; a scene rising from the dark is story."""
+    rng = np.random.default_rng(3)
+    same, clips = rng.uniform(0, 200, (60, 3600)).astype('f4'), []
+    for k in range(4):
+        before, after = (rng.uniform(0, 200, (n, 3600)).astype('f4') for n in (12 + 6 * k, 40))
+        cut = same.copy()
+        cut[36:48] = rng.uniform(0, 200, (12, 3600))         # two seconds that differ do not end it
+        rise = np.repeat(np.arange(2., 14, 2)[:, None], 3600, 1).astype('f4')
+        clips.append((100., np.concatenate([before, cut, np.zeros((12, 3600), 'f4'), rise, after])))
+    for k, (last, middle) in enumerate(picture.ends_together(clips, [100.] * 4)):
+        assert abs(last - (100 + (72 + 6 * k) / 6)) < .01 and abs(middle - last - 1) < .2
+
+
+def expected_dark():
+    """A recap that ends without a dark is searched where the others end, unless somebody speaks before."""
+    found, openings = [(1., 100.)] * 4 + [(1., 60.)], [(112., 150.)] * 5
+    closed = [(1., 102.)] * 4 + [(1., 60.)]
+    assert engine.expected(found, closed, [[]] * 5, openings, [[]] * 5) == [(4, 102.)]
+    assert engine.expected(found, closed, [[]] * 5, openings, [[]] * 4 + [[(80., 82.)]]) == []
+    assert engine.expected(found, [(1., 95.), (1., 80.), (1., 102.), (1., 70.), (1., 60.)], [[]] * 5, openings, [[]] * 5) == []
+
+
+for test in (segmentation, markov, storage, silence, cycles, alignment, roles, labelling, merging, decision, geometry, bounds, cards, scenes, whole, fusion, grounds, replayed, edges, overlaid, scene_again, rolling, season_dark, lone_cards, doubtful, proof_of_credits, one_scene, shared_end,
+             expected_dark):
     test()
     print('ok', test.__name__)

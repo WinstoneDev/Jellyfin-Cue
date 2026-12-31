@@ -70,6 +70,8 @@ def season(episodes, eta):
         for (a, b, _), role in zip(runs, core.run_roles(runs, q, len(prints[q]) + 1, n)):
             mask[role][a:b] = True
         out.append({role: spans(v) for role, v in mask.items()})
+        crowd = lambda s: len({ref for a, b, ref in runs if min(b / 10, s[1]) - max(a / 10, s[0]) > (s[1] - s[0]) / 2})
+        out[-1]['wide'] = [s for s in out[-1]['block'] if 2 * crowd(s) >= n - 1]
     return out, dict(episodes=n, hours=sum(map(len, prints)) / 36000, seconds=seconds, candidates=info['candidates'],
                      silent=[float(max((b - a + .1 for a, b in spans(core.silent(m[core.LAG:]))), default=0))
                              for m in prints])
@@ -106,6 +108,7 @@ def cues(roles, cards, length, again=None):
         cards = min(again[0], cards[0]), cards[1]
     early = [b for b in roles['block'] if 12 <= b[1] - b[0] <= 130 and b[0] < .35 * length]
     late = [b for b in roles['block'] if 20 <= b[1] - b[0] <= 180 and b[0] > .7 * length]
+    early = [b for b in early if b in roles.get('wide', ())] or early      # shared by most of the season
     opening = max(early, key=lambda b: b[1] - b[0], default=None)
     if cards is None:
         last = next((b for b in reversed(late) if b[1] > length - 180), None)

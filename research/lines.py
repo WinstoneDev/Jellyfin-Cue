@@ -244,6 +244,17 @@ def scenes(said, row, earlier, share=.25, jump=90, pause=25):
     return out
 
 
+def one_by_scene(row, played):
+    """The same lines with one known line left in each scene played again: its lines are one proof, not one each."""
+    out, met = [], set()
+    for x, known in row:
+        k = next((k for k, (a, b) in enumerate(played) if a <= x.start <= b), None) if known else None
+        if k is None or k not in met:
+            out.append((x, known))
+        met.add(k)
+    return out
+
+
 def margin(row, last=HEAD):
     """How far the known lines alone go over the penalty of recap(): under 0, they are not enough without another witness."""
     top = total = 0.

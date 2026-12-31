@@ -23,6 +23,8 @@ STORY, BLACK, CARD = 0, 1, 2
 LATE, PAGES, SAME, NEAR = 300, 35, .6, .35                  # seconds, then likeness of two grounds
 
 BEFORE, AFTER, DARK = 4, 15, .8                             # seconds around the last line of a recap, shortest dark
+RATE, LEARN, SLIDE, GAP = 6, 4, 200, 10                     # pictures by second, episodes read in full, longest shift, seconds that differ
+ALIKE, FLAT = .8, 3                                         # likeness of two pictures, grey levels of a plain one
 FIRST, TWIN = 60, .9                                        # seconds searched for titles seen once, likeness of two cards
 
 
@@ -168,6 +170,92 @@ def credits(path):
         after = at[lit[-1] + 1]
     last = after if scene is None else scene
     return (float(first), float(last)) if proved(first, last, length) else None, decoded
+
+
+def small(path, start, seconds):
+    """Six pictures by second, on a regular clock, as rows of 80 x 45 grey levels."""
+    t, frames = grab(path, start, seconds)
+    if len(t) < 2:
+        return start, np.zeros((0, 3600), 'f4')
+    at = np.searchsorted(t, np.arange(t[0], t[-1], 1 / RATE)).clip(0, len(t) - 1)
+    return float(t[0]), frames[at].reshape(len(at), H // 4, 4, W // 4, 4).mean((2, 4)).reshape(len(at), -1).astype('f4')
+
+
+def ends_together(clips, begins):
+    """Where the pictures shared by the season stop, in each clip: last one, and middle of the dark that follows it.
+
+    clips: time of the first picture and pictures of each episode. begins: time where the opening starts.
+    The black bars are cut off: they look alike in every film."""
+    full = np.median([np.quantile(x, .95, 0) for _, x in clips], 0).reshape(H // 4, W // 4)
+    r, c = np.flatnonzero(full.max(1) > 25), np.flatnonzero(full.max(0) > 25)
+    if len(r) < 10 or len(c) < 10:
+        return [None] * len(clips)
+    inside = np.zeros_like(full, bool)
+    inside[r[0] + 1:r[-1], c[0] + 1:c[-1]] = True
+    clips, seen = [(t, x[:, inside.ravel()]) for t, x in clips], []
+    for _, x in clips:
+        z = x - x.mean(1, keepdims=True)
+        size = np.sqrt((z * z).mean(1))
+        seen.append((z / np.maximum(size, 1)[:, None] / np.sqrt(x.shape[1]), size))
+    out = []
+    for k, ((t, x), (z, size)) in enumerate(zip(clips, seen)):
+        last = []
+        for j, (other, bright) in enumerate(seen):
+            if j == k:
+                continue
+            like = z @ other.T
+            same = (like > ALIKE) & (size[:, None] > FLAT) & (bright[None] > FLAT)
+            shift = max(range(-SLIDE, SLIDE + 1), key=lambda d: np.trace(same, d))
+            i = np.arange(max(0, -shift), min(len(z), len(other) - shift))
+            if not len(i):
+                continue
+            near = [np.clip(i + shift + d, 0, len(other) - 1) for d in (-1, 0, 1)]
+            ok = np.any([same[i, n] for n in near], 0)       # fast cuts do not fall on the same instants of the clock
+            hit = np.flatnonzero(ok & (i >= (begins[k] - t) * RATE))
+            if len(hit) < 5 * RATE:
+                continue
+            steady = np.convolve(ok, np.ones(RATE), 'valid') >= RATE - 1      # a second in common, not one picture
+            end = int(np.median(hit))                        # from the middle of what is shared, over the short gaps
+            for m in np.flatnonzero(steady):
+                if end < m + RATE and m <= end + GAP * RATE:
+                    end = max(end, m + int(np.flatnonzero(ok[m:m + RATE])[-1]))
+            last.append(i[end])
+        if 2 * len(last) < len(clips) - 1:
+            out.append(None)
+            continue
+        a = b = int(np.median(last)) + 1
+        if a >= len(x) - 1:                                  # still in common where the reading stops: the end was not seen
+            out.append(None)
+            continue
+        low = 40.
+        while b < len(x) and size[b] <= FLAT and x[b].mean() < min(low + 1, 40):       # a scene that rises from the dark is story
+            low = min(low, x[b].mean())
+            b += 1
+        out.append((t + a / RATE, t + (a + b) / 2 / RATE))
+    return out
+
+
+def opening_ends(files, openings, workers):
+    """End of each opening, read in the picture: the music may change under the same pictures, or last after them.
+
+    A few episodes are read in full and give the length; in the others only the seconds around the end are read."""
+    known = [k for k, o in enumerate(openings) if o]
+    ends = [o and o[1] for o in openings]
+    if len(known) < LEARN:
+        return ends
+    first = (known[1:] + known[:1])[:LEARN]                  # the first episode is often apart
+    with ThreadPoolExecutor(workers) as pool:
+        clips = list(pool.map(lambda k: small(files[k], openings[k][0], 130), first))
+        found = ends_together(clips, [openings[k][0] for k in first])
+        length = [e[0] - openings[k][0] for k, e in zip(first, found) if e]
+        if len(length) < 3 or np.ptp(length) > 6:
+            return ends
+        around = [openings[k][0] + float(np.median(length)) for k in known]
+        clips = list(pool.map(lambda v: small(files[v[0]], max(0, v[1] - 14), 22), zip(known, around)))
+    for k, e in zip(known, ends_together(clips, [t for t, _ in clips])):
+        if e:
+            ends[k] = e[1]
+    return ends
 
 
 def ground(frames, side=9):
