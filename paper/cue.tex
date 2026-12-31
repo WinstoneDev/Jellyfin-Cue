@@ -645,6 +645,7 @@ A file of 3~GB at 150~MB/s then takes at least 20~s, however fast the processor 
 \paragraph{A small machine.} Table~\ref{tab:nas} gives the time of the final engine for whole seasons on a storage device with an Intel N100 and hard disks, four files at a time and nothing stored before. The graphics chip decodes every picture and makes it smaller before it is copied, since the chip gains nothing if full pictures are copied: on four extracts of one minute in 4K, decoding on the chip and copying first takes 135~s against 134 for the processor, and 33 when the chip also reduces the picture. A codec that the chip does not know falls back to the processor. Each season was timed once, with other services running, so small differences mean nothing. The target of Appendix~\ref{sec:real}, 14.4~s per hour, is not met on this device.
 
 \begin{table}[ht]\centering\small
+\caption{Time for a whole season on an Intel N100.}\label{tab:nas}
 \begin{tabular}{lrrrrrr}\toprule
 &&&\multicolumn{2}{c}{processor}&\multicolumn{2}{c}{with the graphics chip}\\
 season & episodes & hours & time (s) & s per hour & time (s) & s per hour\\\midrule
@@ -653,7 +654,6 @@ season & episodes & hours & time (s) & s per hour & time (s) & s per hour\\\midr
 \emph{Dark} S01, 4K & 10 & 8.3 & 968 & 117 & 500 & 60\\
 \emph{Andor} S01, 4K & 12 & 9.1 & 848 & 93 & 360 & 40\\\bottomrule
 \end{tabular}
-\caption{Time for a whole season on an Intel N100.}\label{tab:nas}
 \end{table}
 
 The answers barely depend on the machine. For \emph{Mr.\ Robot} and \emph{Dexter} all 72 segments are within .1~s of those of the laptop, with the processor and with the chip. For \emph{Dark}, seven openings move by at most .4~s and the score is the same. For \emph{Andor}, the end of the recap moves by 7~s in one episode with the processor and in two with the chip, so that 68 and 67 of 70 end points are right within three seconds, against 69. There, two darks follow the recap with the logo of the studio between them, and one frame, or one more line recognized, changes the one that is kept. No story lies between them, and the viewer accepted the first dark in seven episodes of this season and the second in four.
