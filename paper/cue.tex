@@ -41,7 +41,9 @@
 \maketitle
 \begin{abstract}
 \noindent
-A media server that offers to skip a recap, an opening or the end credits must find these segments in files it has never seen, on modest hardware, and must almost never skip story. We derive an engine for this task from first principles. Each result fixes one design choice: the audio fingerprint and its sampling grid, the shortest segment that can be found, the search index, the penalty that turns noisy frame scores into segments, the choice of reference episodes, the joint labelling of an episode, the rule that decides what to skip, and the safety trim learned from annotated series. The main results are a flip law for sign fingerprints that is linear in misalignment, upper and lower bounds of the same order $\log M$ on detectable length, a single-penalty segmentation with a false alarm guarantee, and a decision rule that is optimal for any posterior distribution: skip exactly where the probability of being skippable exceeds a cost ratio. The main combinatorial statements are checked by enumeration on small random cases, and the main statistical ones by simulation. On a synthetic season of eight episodes passed through four real codec settings, the method locates all openings and credits, recovers 30 of 36 recap clips with one query phase and 33 with two, and reports no segment outside the planted material. These numbers validate the mathematics. A first run on 137 episodes of eight real series then combines sound with a rule that reads the credits in the key frames of the video. It finds end credits in 136 episodes. In the 111 where the picture decides, no start and no end was seen to cut into the story. In the anime, where sound decides alone, the end passes the chapter by 1.4 to 4.9~s in 13 of 24 episodes and enters the preview. Moreover, the thresholds of the picture rule were set on the same episodes and nothing was annotated blind, so this is a development result. A second person then judged 38 episodes of three series. Against these answers, 107 of 110 segments are found and 195 of 214 end points lie within one second, but 154 of these are accepted proposals and the rules were tuned on the same answers. We give the protocol of an independent measurement.
+A media server that offers to skip a recap, an opening or the end credits must find these segments in files it has never seen, on modest hardware, and must almost never skip story. We derive an engine for this task from first principles. Each result fixes one design choice: the audio fingerprint, the shortest segment that can be found, the search index, the penalty that turns noisy scores into segments, the joint labelling of an episode, the rule that decides what to skip, and a safety trim learned from annotated series; the rules for the picture and the words have thresholds set by eye. The main results are a flip law for sign fingerprints, upper and lower bounds of the same order $\log M$ on detectable length, a segmentation with a false alarm guarantee, and a decision rule that is optimal for any posterior distribution. The combinatorial statements are checked by enumeration on small cases and the statistical ones by simulation. Rules for the picture and for the words complete the sound, each with its hypothesis and its known failures.
+
+We then froze the rules and ran them, without the joint decoder and the trim, which are not fitted yet, on two series they had never seen: 50 episodes, judged afterwards by a viewer who did not write the rules and who saw each proposal before judging. Of 246 decisions on end points, 208 (85\%) are right within three seconds: all 100 for end credits, 42 of 44 for recaps, 49 of 50 for the starts of openings, but only 17 of 50 for their ends, and one recap was invented. On these series the plugin Intro Skipper finds as many end credits, fewer recaps, and more openings thanks to the chapters named in one season. After correction, the engine agrees with the viewer on 630 of 648 end points of 119 episodes in four series, but these episodes served to correct it: this last figure measures a fit, not a prediction. A new series is needed to confirm it, and nine at least before an automatic skip can carry a guarantee at level $.10$.
 \end{abstract}
 
 \section{The problem}\label{sec:problem}
@@ -79,8 +81,19 @@ The engine is a cascade. Each stage reduces the amount of data by orders of magn
 \item Label the whole episode jointly (Section~\ref{sec:label}) and decide (Section~\ref{sec:action}).
 \end{enumerate}
 
+\subsection{What is proved, measured and chosen}
+Three kinds of statements appear in this paper, and Table~\ref{tab:status} keeps them apart.
+\begin{table}[ht]\centering\small
+\caption{Status of the parts of the engine.}\label{tab:status}
+\begin{tabular}{@{}>{\raggedright}p{46mm}>{\raggedright}p{46mm}>{\raggedright\arraybackslash}p{48mm}@{}}\toprule
+Proved, under stated hypotheses & Run on two new series, frozen & Set by eye on known series\\\midrule
+fingerprint, index, segmentation, design of the pairs, joint decoder, decision rule, trim & sound, picture and words together: presence and end points of recaps, openings and credits (Section~\ref{sec:frozen}) & thresholds for picture, words, titles and the choice of a block of sound; all the rules added after the test on new series\\\bottomrule
+\end{tabular}
+\end{table}
+The joint decoder, the decision rule and the trim are proved and checked on small cases, but the engine that was measured does not use them yet.
+
 \subsection{Related work}
-Sign fingerprints of time and frequency energy differences were introduced by Haitsma and Kalker \cite{haitsma}, and voting on time offsets by Wang \cite{wang}. Probing neighbouring buckets of a hash table is due to Lv et al.\ \cite{lv}. The significance of high-scoring segments was studied for biological sequences by Karlin and Altschul \cite{karlin}. Estimation from relative measurements and its electrical analogy come from Barooah and Hespanha \cite{barooah}, and semi-Markov labelling from Sarawagi and Cohen \cite{sarawagi}. Conformal prediction with grouped data is treated by Dunn et al.\ \cite{dunn}. Recent work detects openings or credits with learned visual or multimodal models \cite{hao,korolkov}. Among deployed tools, the Jellyfin plugin Intro Skipper \cite{introskipper} already compares audio fingerprints between episodes; it is the natural baseline, and we have not yet compared the engine with it. Our contribution is the chain of results that connects these tools to this problem and fixes the constants of an engine.
+Sign fingerprints of time and frequency energy differences were introduced by Haitsma and Kalker \cite{haitsma}, and voting on time offsets by Wang \cite{wang}. Probing neighbouring buckets of a hash table is due to Lv et al.\ \cite{lv}. The significance of high-scoring segments was studied for biological sequences by Karlin and Altschul \cite{karlin}. Estimation from relative measurements and its electrical analogy come from Barooah and Hespanha \cite{barooah}, and semi-Markov labelling from Sarawagi and Cohen \cite{sarawagi}. Conformal prediction with grouped data is treated by Dunn et al.\ \cite{dunn}. Recent work detects openings or credits with learned visual or multimodal models \cite{hao,korolkov}. Among deployed tools, the Jellyfin plugin Intro Skipper \cite{introskipper} already compares audio fingerprints between episodes; it is the natural baseline, and Section~\ref{sec:skipper} compares the engine with it on the same files. Our contribution is the chain of results that connects these tools to this problem and fixes the main constants of its sound stage.
 
 \section{Fingerprints}\label{sec:finger}
 
@@ -397,34 +410,38 @@ Window & phases & 1.5--2.5 s & 2.5--3.5 s & 3.5--6 s & all & false runs & time (
 \end{table}
 
 \section{Credits in the picture}\label{sec:picture}
-Sound proposes nothing when the music of the credits changes with each episode. The picture then has to find the credits alone. Decoding twelve minutes in full costs more than everything else together, so the first pass decodes only the key frames, which need no other frame. In our files their median spacing is 1.5 to 5.2~s, depending on the series.
+Sections~\ref{sec:picture} to~\ref{sec:overlay} describe rules, and a reader interested in the results may go to Section~\ref{sec:review}. Sound proposes nothing when the music of the credits changes with each episode. The picture then has to find the credits alone. Decoding twelve minutes in full costs more than everything else together, so the first pass decodes only the key frames, which need no other frame. In our files their median spacing is 1.5 to 5.2~s, depending on the series.
 
-\paragraph{Classes.} Each picture is reduced to $320\times180$ grey levels. Let $\ell$ be its median, $q$ the excess over $\ell$ of the brightest $.05\%$ of its pixels, and call \emph{ink} the pixels above $\ell+\max(10,.4q)$. A picture with $\ell>30$ is \emph{story}. Among the others, it is \emph{black} if fewer than $.05\%$ of its pixels exceed $\ell+10$. It is a \emph{card} if two conditions hold, and story if not:
+\paragraph{Classes.} Each picture is reduced to $320\times180$ grey levels. Let $\ell$ be its median, the level of the ground. If more pixels lie 10 levels below $\ell$ than above, the picture is inverted first, so that black names on white and white names on black are the same case. The picture is \emph{empty} if fewer than $.05\%$ of its pixels differ from $\ell$ by more than 10. Otherwise let $q$ be the excess over $\ell$ of the strongest $.05\%$ of its pixels, and call \emph{ink} the pixels above $\ell+\max(10,.4q)$. The picture is a \emph{card} if two conditions hold, and \emph{story} if not:
 \begin{enumerate}[label=(\roman*)]
 \item the ink is thin: along the rows it has more than $.35$ transition per ink pixel;
 \item there is almost no grey: at most 3 pixels per ink pixel are farther than 2 levels from $\ell$ without being ink.
 \end{enumerate}
-The second condition separates text from night scenes. A lamp or a lit window satisfies the first, but light spreads around it, while the surroundings of a letter are flat.
+Thick letters have fewer transitions. They are accepted from $.2$ if the ground is cleaner, with at most half a grey pixel per ink pixel. The second condition separates text from night scenes. A lamp or a lit window satisfies the first, but light spreads around it, while the surroundings of a letter are flat. In what follows \emph{black} means empty, whatever the colour of the ground.
 
-\paragraph{Run.} A run starts and ends with a card and never holds two story pictures between consecutive cards. Keep the run with most cards, at least two. One isolated story picture is allowed because a studio logo often stands between two cards. If the key frames hold no run, the last minute is decoded in full and the rule is applied to one picture in twelve.
+\paragraph{Run.} A run starts and ends with a card and never holds two story pictures between consecutive cards. Keep the run with most cards, at least two. One isolated story picture is allowed because a studio logo often stands between two cards. If the key frames hold no run, or if it stops more than a minute before the end of the file, two more places are decoded in full and the rule is applied to one picture in twelve: the last minute, then the three longest gaps between story pictures that hold a card. The longest run wins.
 
 \paragraph{Scenes between cards.} A scene can hide between two key pictures. Take each pair of consecutive cards of the run. If they are more than $\kappa=10.5$~s apart with no key picture between them, first decode only the frames that are not predicted in both directions, at about a sixth of the cost. Decode every frame from one card to the other in three cases: a key picture lies between them, one of these few frames is story, or two known pictures are still more than $\kappa$ apart. If story is on screen for $\sigma=8$~s or more in total, cut the run there. Keep the part with most cards. If each part is a single card, nothing is proposed. In our files the longest story inside true credits is an animated logo of $5.0$~s.
 
-\paragraph{Refinement.} Decode every frame between the last story picture before the run and its first black picture or card. The credits start after the last story frame of that interval. If a black picture comes before the first card, decode also every frame between the two. If story lasts $\sigma$ or more there in total, the credits start after the last story frame instead. Then decode every frame from the last card to the next key picture, or to the end of the file. The credits end before the first story that lasts $.2$~s or reaches the last of these frames. A shorter one is a fade between two cards.
+\paragraph{Refinement.} Decode every frame between the last story picture before the run and its first black picture or card. The credits start after the last story frame of that interval. If a black picture comes before the first card, decode also every frame between the two. If story lasts $\sigma$ or more there in total, the credits start after the last story frame instead. Then decode every frame from the last card to the next key picture, or to the end of the file. If no story is found there, go on to the next key picture. The credits end before the first story that lasts 1~s or reaches the last of the frames read. A shorter one is a fade between two cards. The black that ends a file is left out.
 
 \begin{proposition}[Scenes inside or after the credits]\label{prop:scene}
 Suppose that every picture used, key frames included, is classified correctly. Let $[s,e)$ be the interval returned from key frames.
 \begin{enumerate}[label=(\roman*)]
 \item No scene that shows story for more than $\kappa$ in a row lies between two cards of $[s,e)$.
-\item After the last card, $[s,e)$ contains less than $.2$~s of story in a row.
+\item After the last card, $[s,e)$ contains less than 1~s of story in a row.
 \item If the picture goes from story to credits once between the two key pictures that enclose the start, $s$ is exact to one frame.
 \item Between $s$ and the first card known, story is on screen for less than $\sigma$ in total.
 \end{enumerate}
 \end{proposition}
 \begin{proof}
-(i) Let the scene lie between the consecutive cards at $c<c'$. If a key picture lies between them, the gap is decoded. If not, $c'-c>\kappa$. Either two known pictures are more than $\kappa$ apart and the gap is decoded, or a known picture falls in the story, since it lasts more than $\kappa$, and the gap is decoded too. The total of story found is more than $\kappa>\sigma$, and the run is cut. (ii) All frames from the last card to the next key picture are decoded, and $e$ is at most the start of the first story of $.2$~s among them. If there is none, $e$ is the time of that key picture. (iii) All frames up to the change are story and none after it is, so the last story frame marks the change. (iv) If the run starts with a card, $s$ follows the last story frame before it. If it starts with black pictures, all frames from the first of them to the first card are decoded, and either the story there totals less than $\sigma$, or $s$ is moved after the last of it. No story lies between $s$ and the first black picture, by the choice of $s$.
+(i) Let the scene lie between the consecutive cards at $c<c'$. If a key picture lies between them, the gap is decoded. If not, $c'-c>\kappa$. Either two known pictures are more than $\kappa$ apart and the gap is decoded, or a known picture falls in the story, since it lasts more than $\kappa$, and the gap is decoded too. The total of story found is more than $\kappa>\sigma$, and the run is cut. (ii) All frames from the last card to the first story of 1~s are decoded, or to the end of the file if there is none, and $e$ is at most the start of that story. (iii) All frames up to the change are story and none after it is, so the last story frame marks the change. (iv) If the run starts with a card, $s$ follows the last story frame before it. If it starts with black pictures, all frames from the first of them to the first card are decoded, and either the story there totals less than $\sigma$, or $s$ is moved after the last of it. No story lies between $s$ and the first black picture, by the choice of $s$.
 \end{proof}
 \noindent The statement needs no hypothesis on the spacing of key frames, which reaches 31~s in our files. Black may surround a scene, but in (i) it must not cut it into pieces of $\kappa$ or less. It leaves out shorter scenes, which are cut only if a known picture falls in them and they show $\sigma$ of story, and pictures classified wrongly. Point (iii) needs a key picture before the run. If the run opens the twelve minutes, or the last minute when that is all that was read, the start is not refined. The run is also chosen before the cut, so a long run that is then cut can hide a better one. We have not met this case.
+
+\paragraph{Text inside the story.} Letters on a screen, a computer or a page of a book pass the rule for a card. In 69 episodes of two series, 15 hold such a run of 3~s or more in the middle of the story, the longest of 18.1~s, and five hold one in the last twelve minutes. Length alone does not separate them from true credits, since key frames may show only 4~s of short ones. Position does. A run is kept only if it ends in the last minute of the file or lasts 20~s. Of the 69 true credits, 66 end there, and the three others last 23, 31 and 33~s. The margin between 18.1 and 20 is thin, and was set on these episodes.
+
+\paragraph{Credits on a ground.} Some series write the credits over a drawing or a pattern, the same in each episode. No picture is then a card. The ground is compared instead: two pictures with strong edges cut off, so that the words count less than what lies behind, are compared by correlation. A run of pictures that each resemble two other episodes ($.35$ or more, and $.6$ at least once), up to the first card or the end of the file, extends the credits. One or two key pictures found nowhere else are stepped over, for at most 35~s, if two shared pictures come just before. Proposition~\ref{prop:scene} does not cover this extension.
 
 \paragraph{With sound.} The two sources fail in different places, so either may propose credits. When both do, the start read in the picture is kept. It is more precise: in 68 of the 74 episodes where both speak, the block of sound starts from 1.9~s before the cut to 8.6~s after it. In one it starts 22.8~s after, and in the five of \emph{WandaVision} 70 to 105~s before. If the block starts more than 10~s before the first card, the credits \emph{may} have begun over pictures. It may also be that the theme begins under the last scene. By Proposition~\ref{prop:ident} repetition cannot tell these cases apart, so the engine keeps the first card and records the earlier start as a second offer, for a button and never for an automatic skip. Without cards, a block proposes credits only if it lasts 20 to 180~s and ends in the last three minutes of the file.
 \rulebox{Openings and recaps: sound proposes, the picture confirms and corrects the ends. End credits: sound or picture may propose. Sound never moves the start of the credits earlier by itself. Evidence from one source alone must lower $g$, which the prototype does not compute.}
@@ -438,13 +455,19 @@ The music laid under a recap is new, and hides many clips from the fingerprint. 
 \[w_i=o_i\log\frac rs+(1-o_i)\log\frac{1-r}{1-s},\]
 that is $3.40$ or $-.90$. Among the $n$ lines of the first five minutes, take the interval $I$ with the largest $S(I)=\sum_{i\in I}w_i$, and accept it if $S(I)\ge\lambda_n=\log\bigl(n^2/2\alpha\bigr)$.
 \begin{proposition}[False recaps]\label{prop:words}
-If the $o_i$ are independent with $\P(o_i=1)\le s$ in an episode without recap, an interval is accepted with probability at most $(1+1/n)\,\alpha$.
+If the $o_i$ are independent with $\P(o_i=1)\le s$ in an episode without recap, an interval is accepted with probability at most $2\alpha/n$.
 \end{proposition}
 \begin{proof}
-The score $e^{w_i}$ increases with $o_i$, so $\E e^{w_i}\le s\,\frac rs+(1-s)\frac{1-r}{1-s}=1$, and $\E e^{S(I)}\le1$ by independence. By Markov's inequality $\P(S(I)\ge\lambda_n)\le e^{-\lambda_n}=2\alpha/n^2$. There are $n(n+1)/2$ intervals.
+The score $e^{w_i}$ increases with $o_i$, so $\E e^{w_i}\le s\,\frac rs+(1-s)\frac{1-r}{1-s}=1$. For a fixed first line, $e^{S(I)}$ is a nonnegative supermartingale in the last line, and Ville's inequality bounds the probability that it ever reaches $e^{\lambda_n}$ by $2\alpha/n^2$. There are $n$ first lines.
 \end{proof}
-\noindent The engine tests the lines before and after the opening separately, which at most doubles the bound.
-\noindent This is the segmentation of Section~\ref{sec:segment} with lines in place of frames. Repeated dialogue inside one scene breaks independence, and $s$ is a choice: a series that quotes itself more often needs a larger one. Two more marks enter the sum, outside the proposition. A clip matched by sound where no old line stands counts as one old line. An announcement such as ``Previously on'' adds $\log1000$, and if it lies in the interval, or at most 15~s before, the recap starts there.
+\noindent A penalty of $\log(n/\alpha)$ would be enough for a bound of $\alpha$. The rule keeps $\log(n/2)$ more, which the failure of the hypothesis below makes useful.
+
+\noindent The engine tests the lines before and after the opening separately, which adds the two bounds.
+This is the segmentation of Section~\ref{sec:segment} with lines in place of frames. Repeated dialogue inside one scene breaks independence, and $s$ is a choice: a series that quotes itself more often needs a larger one. The hypothesis can be measured. On 650 windows of five minutes taken outside recaps in 69 episodes, the words alone accept 21, that is $3.2\%$, about a hundred times the bound for sixty lines. The hypothesis fails, and the proposition gives the form of the rule and not its rate. The chance that a line is old is $.044$ in story, not $.02$, and it rises to $.126$ just after another old line: repeated lines come in groups. In recaps it is $.69$. Taking $s=.05$ loses true recaps, because it corrects the frequency and not the grouping. We kept the constants, and the next paragraph asks for more proof instead. Two more marks enter the sum, outside the proposition. A clip matched by sound where no old line stands counts as one old line. An announcement such as ``Previously on'' adds $\log1000$, and if it lies in the interval, or at most 15~s before, the recap starts there.
+
+\paragraph{A proof, or silence.} Let the \emph{margin} be $\max_IS(I)-\lambda_n$ with the known lines alone. A recap is shown only if one of three things supports it: a margin of 10 or more, an announcement read or seen, or a run of sound from an earlier episode inside it. Otherwise nothing is offered, and the margin is recorded. Of the 65 recaps of the four seasons of \emph{Mr.\ Robot} and two of \emph{Dexter}, 60 pass by the margin, against 7 of the 650 windows of story ($1.1\%$). The five others have an announcement.
+
+\paragraph{A scene played again.} A story may start where another stopped, and replay its last scene word for word. The clips of a recap come from many places; the lines of such a scene come from one, in the same order. A run of old lines that follows one earlier episode for 13~s or more, with cuts of at most 90~s, is a \emph{replay}. Its lines are not independent proofs, so all of them count as one in the margin. A replay does not belong to the recap that precedes it, and may mark its end. If it begins after the first twenty seconds, the recap must also be found without the lines and the sounds of the replay, or it is dropped.
 
 \paragraph{The season before.} The first episode of a season has no earlier episode in its folder, yet its recap is often the longest of all, since it sums up a whole season. The words of the season before are therefore read too, without its sound or picture, and common groups are removed there by the same rule.
 
@@ -452,13 +475,34 @@ The score $e^{w_i}$ increases with $o_i$, so $\E e^{w_i}\le s\,\frac rs+(1-s)\fr
 \begin{remark}[Where to land in the dark]\label{rem:dark}
 Let the picture be black on $[a,b]$, and let the true border be any point of it. The landing point $x$ whose largest error is least is $x=(a+b)/2$, with error at most $(b-a)/2$. It is also the point farthest from both scenes, so a player that seeks slightly early or late still shows neither.
 \end{remark}
-\rulebox{Decode every frame from 4~s before the end of the last line to 15~s after it, or to the opening if it comes first. The recap ends in the middle of the longest black passage, if it lasts $.8$~s or more, and otherwise with the last line.}
+\rulebox{Look first at each silence of one second or more inside $I$, once the lines before it are enough for a recap: a dark passage of 1~s there ends it, for clips follow each other without a long dark. If there is none, decode every frame from 4~s before the end of the last line to 15~s after it, or to the opening if it comes first. The recap ends in the middle of the longest dark passage, if it lasts $.8$~s or more, otherwise at the replay, and otherwise with the last line.}
+
+\paragraph{The habits of a season.} Two searches use the other episodes. In a season with four recaps or more, if at least three out of four end in the dark, those that do not are searched up to 30~s after their last line. If most recaps, three at least, end at the same distance from the opening, within 3~s, the dark is also searched at that distance, on condition that no long and new line is said in between. Both only choose where to look: without a dark passage nothing moves.
 
 \paragraph{A weak end.} One line can be old by accident, just after the recap. Let the \emph{sure} end be the end of $I$ without its last marks, those whose scores add up to at most two old lines. If no black passage stands at the place above, search it backwards, down to 4~s before the sure end. A black passage at the usual place always wins. If there is none, a black passage between the last two clips may end the recap too early. This leaves a part of the recap on screen but skips no story.
 
 \paragraph{The start of an opening.} Two silences are identical, so repetition runs over the silence that precedes a theme and starts too early in the episodes where this silence is long. The opening starts with the first tenth of a second above $-60$~dB.
 
 \paragraph{Titles seen once.} A first episode may replace the opening by a few cards that no other episode repeats. One of them is often known all the same: the card of the network, shown just before the opening in the others. If two other episodes show it (correlation of at least $.9$) in the first minute of an episode without opening nor recap, and if nothing is said before its end, the titles run from the first picture to the last card, and stop at the first scene of 2~s.
+
+\section{The end of an opening}\label{sec:ending}
+Proposition~\ref{prop:ident} says that sound cannot place the end of an opening. Two series showed both ways to fail. In \emph{Andor} the common music stops at the logo, 35~s before the titles do. In \emph{Dark} it lasts 1 to 4~s after them, under the first scene. The picture has the missing information, if the titles are the same in each episode.
+
+\paragraph{Which block.} Several blocks of sound may repeat in the first 35\% of a file. The longest is not always the opening: a theme of the score, shared by a few episodes, may last longer. Among the blocks of 12 to 130~s, those shared with at least half of the other episodes come first, and the longest of them is kept.
+
+\paragraph{Pictures in common.} Read six pictures per second of $80\times45$ grey levels, cut off the black bars above, below or beside the film, and compare two episodes at each shift up to 33~s. Two pictures agree if their correlation passes $.8$ and neither is plain. The shift with most agreements is kept. One picture of tolerance on the clock is needed, since fast cuts do not fall on the same instants. From the middle of the common part, move forward while the pictures agree, over gaps of at most 10~s, where a name or a drawing changes from one episode to the next. The last picture in common is one reading of the end. An episode compared with $m$ others gives up to $m$ readings, and the median is kept.
+\begin{proposition}[Median of the pairs]\label{prop:median}
+If more than half of the readings of an episode lie within $\delta$ of $x$, so does their median, whatever the others are.
+\end{proposition}
+\begin{proof}
+If the median were above $x+\delta$, at least half of the readings would be too, and at most half would lie within $\delta$ of $x$. The other side is the same.
+\end{proof}
+\noindent The proposition protects against an episode whose titles were cut or replaced, not against an error common to all. Pictures that agree in every episode say where the common part ends, and this is the end of the opening only if no story is common. A title card often follows an opening. The common pictures include it, as the viewer wants; the common music may stop before it.
+
+\paragraph{Where to land.} If a dark passage follows the last common picture, the opening ends in its middle (Remark~\ref{rem:dark}). The dark stops when the picture rises by one grey level above its lowest: a scene that comes slowly out of the dark is story.
+
+\paragraph{Cost.} Four episodes are read for 130~s from the start of the opening. If their lengths agree within 6~s, the others are read only for 22~s around the expected end, and compared in the same way. If fewer than half of the pairs give a reading, or if the common part touches the edge of what was read, nothing is concluded and the end given by sound stays.
+\rulebox{Sound finds the opening. The end is the last picture that most episodes share, then the middle of the dark that follows. With fewer than four openings in a season, the picture is not consulted.}
 
 \section{Titles drawn over the story}\label{sec:overlay}
 Some series have no opening at all. A cold open runs, then the name of the series is drawn for a few seconds over the scene, always with the same letters at the same place. The music changes, the scene changes, and no card is shown. Everything used so far is blind to it: what repeats is neither the sound nor the picture, but the outline of the letters.
@@ -486,7 +530,11 @@ Let $D$ be fixed with $m$ cells. If a picture that does not show it has independ
 \begin{proof}
 Hoeffding's inequality for $m$ independent terms in $[-1,1]$.
 \end{proof}
-\noindent Neighbouring cells of a stroke are not independent, so $m$ is a number of strokes, not of cells, and we do not know it. The bound also ignores that $D$ is chosen among many pairs and that thousands of pictures are read. It explains why a large drawing is safe. The threshold itself comes from data. Away from the titles, $\ell$ has a standard deviation of about $.013$ on three seasons, but one picture reaches $.14$: the tail is heavier than the model says.
+\noindent Neighbouring cells of a stroke are not independent, so $m$ is a number of strokes, not of cells, and we do not know it. The bound also ignores that $D$ is chosen among many pairs and that thousands of pictures are read. It explains why a large drawing is safer than a small one. A title may also move by a few pixels, with black bars, or roll up the screen. The likeness kept is therefore the best over all shifts of the drawing, computed by Fourier transform. With $N$ shifts and $T$ pictures the bound becomes $NTe^{-ms^2/2}$. For fifteen minutes read one picture in six, $NT\approx10^8$, and at $s=.25$ the bound falls below one only for $m>590$. A pair of pictures is accepted from 400 common cells, and fewer independent strokes. The bound thus shows how the risk falls with $m$ and $s$, and guarantees nothing at our threshold: only the measure below supports it.
+
+The threshold itself comes from data. The four drawings learnt on \emph{Mr.\ Robot} were searched in the 12 episodes of a season of \emph{Dexter}, where no answer can be right. The largest likeness of each of the 48 searches is $.109$ on average, with a standard deviation of $.009$, and never passes $.138$. A Gumbel law fitted on these maxima puts one false title in a thousand episodes at $.15$ and one in ten thousand at $.17$. These are extrapolations from one series, and the 48 maxima are not independent. On the other side, 40 of 41 true titles pass $.25$ with a drawing learnt without them; the last one has $.18$.
+
+\paragraph{Colour.} A dark red title on a dark scene has no outline in grey. If some episodes are found in grey and others not, the drawing is learnt again in the two colour planes, where the grey pictures have found it, and all planes are read in the same decoding.
 
 \paragraph{Scenes that come back.} A recap shows again the pictures of earlier episodes, and one strong scene may be recalled by several. It is then a drawing common to three episodes and more.
 \begin{remark}
@@ -496,7 +544,7 @@ Outside recaps, a scene of the story usually appears once, in its own episode. I
 
 \paragraph{Not to be skipped alone.} The scene goes on under such a title, so it belongs to the protected set $S$ of Section~\ref{sec:problem}. The engine stores it at the place of the opening with the mark \texttt{title}. A player may show it, but must not skip it unless the viewer asks.
 
-\rulebox{Search titles only if fewer than half of the episodes have an opening, and only in the first 15~minutes. Learn the drawing outside recaps, from pictures with $\ell\ge.45$, and reject one that shows in more than 2\% of the pictures and more than four times per episode, such as the logo of a channel. Where it is missing, read one picture in six, by blocks of 30~s, and keep the best picture of the first block where $\ell\ge.25$. The title lasts as long as $\ell$ stays above half of its peak, within 15~s on each side.}
+\rulebox{Search titles only if fewer than half of the episodes have an opening, and only in the first 15~minutes. Learn the drawing outside recaps, from pictures with $\ell\ge.45$, and reject one that shows in more than 2\% of the pictures and more than four times per episode, such as the logo of a channel. Where it is missing, read one picture in six and stop at the first where $\ell\ge.25$. The title lasts as long as $\ell$ stays above a quarter of its peak, within 15~s on each side.}
 
 \section{Labelling a whole episode}\label{sec:label}
 Runs say what repeats. Roles depend on the whole episode: a recap comes before the opening, a cold open may stand between them, a scene may follow the credits. We label all seconds jointly with
@@ -518,7 +566,7 @@ $V_j(y)=\max_{i<j}\{w_{ij}(y)+\max_{z:(z,y)\in\mathcal G}V_i(z)\}$, with the inn
 \end{proof}
 With $C=100$ cuts this is negligible work. The model has few parameters: a logistic weight for each cue in $\phi$ and a histogram for each $\Delta_y$. Useful cues are the support $c(t)$, the density of short runs from earlier episodes, the density of static or scrolling text, speech activity or subtitle density, shot rate, darkness, and position from the start and from the end. Subtitles deserve emphasis. They cost almost nothing to read, and a line of an earlier episode repeated at the start of a new one is strong evidence of a recap.
 
-\rulebox{All roles compete in one decoder. No role has its own threshold. The output kept for the next stage is the posterior probability, not the best path.}
+\rulebox{All roles compete in one decoder. No role has its own threshold. This is the design; the present engine still decides role by role. The output kept for the next stage is the posterior probability, not the best path.}
 
 \section{What to skip}\label{sec:action}
 Let $G$ be the random skippable set given all evidence, and $g(t)=\P(t\in G\mid\text{evidence})$, a sum of posterior role probabilities from Theorem~\ref{thm:label}, reduced where dialogue is present.
@@ -592,7 +640,7 @@ Audio and video are interleaved in the file. If the file is demultiplexed by rea
 \end{proposition}
 A file of 3~GB at 150~MB/s then takes at least 20~s, however fast the processor is. The floor is not absolute: MP4 has a table of samples and Matroska blocks carry their size, so a reader can seek over the video. On hard disks the many short seeks may cost more than they save, which has to be measured. On a disk array the engine should therefore read each file once, extract audio and subtitles in the same pass, and store the fingerprint, which takes 144~kB per hour. Adding an episode to a season then costs one pass over one file. The signs alone do not allow probes or a second phase, which need the margins and the audio of the query. The engine therefore stores two more things during the same pass: the positions of the two weakest bits of each word, two bytes per frame or 72~kB per hour, and the second phase of the first ten minutes, 36~kB. An episode of one hour takes about 250~kB, and any later query gives the same words as at reading time. This matters when files arrive out of order: if episode 1 is added after episode 5, the recap of episode 5 must be queried again.
 
-\paragraph{Measurements.} On one thread of a laptop with an Intel Core Ultra 7 258V, fingerprinting takes 2.5~s per hour of audio after decoding, and matching the eight episodes of the synthetic season with each other 3.8~s. Comparing one pair at all offsets with the same bits takes .72~s with 32 bits per machine word and a population count, hence about 20~s for the 28 pairs: the index is about 5 times faster on this small season. Against the same comparison with one byte per bit, a weak reference, the ratio is 32. All programs are plain NumPy. Section~\ref{sec:real} times whole seasons of real files. On a storage device with an Intel N100 and four files at a time, the present engine takes 344, 361 and 445~s for three seasons of twelve episodes with an opening, about 11~h each. It takes 656~s for ten episodes and 992~s for twelve in a series without opening, where the title of Section~\ref{sec:overlay} is searched in the picture. This is 32 to 42~s per hour of content with an opening and 81 to 100~s without. The target of Section~\ref{sec:real}, 14.4~s, is not met on this device.
+\paragraph{Measurements.} On one thread of a laptop with an Intel Core Ultra 7 258V, fingerprinting takes 2.5~s per hour of audio after decoding, and matching the eight episodes of the synthetic season with each other 3.8~s. Comparing one pair at all offsets with the same bits takes .72~s with 32 bits per machine word and a population count, hence about 20~s for the 28 pairs: the index is about 5 times faster on this small season. Against the same comparison with one byte per bit, a weak reference, the ratio is 32. All programs are plain NumPy. Appendix~\ref{sec:real} times whole seasons of real files. On a storage device with an Intel N100 and four files at a time, an earlier version of the engine takes 344, 361 and 445~s for three seasons of twelve episodes with an opening, about 11~h each. It takes 656~s for ten episodes and 992~s for twelve in a series without opening, where the title of Section~\ref{sec:overlay} is searched in the picture. This is 32 to 42~s per hour of content with an opening and 81 to 100~s without. The target of Appendix~\ref{sec:real}, 14.4~s, is not met on this device. These times were measured before the rules of Section~\ref{sec:ending}, and have to be taken again.
 
 \section{End-to-end check}\label{sec:check}
 \paragraph{Data.} Eight synthetic episodes, 2.9 hours in total. Each has its own speech-like and musical soundtrack, a cold open of random length, a common opening of 45~s, with dialogue over it in two episodes, and common credits of 40~s. Episodes 3 to 8 start with six recap clips of 1.5 to 6~s from earlier episodes with new music underneath. Gains differ, noise is added, and each episode passes through FFmpeg as AAC at 128 or 96~kbit/s, AC-3 at 192 or Opus at 64. The tempering factor comes from other soundtracks.
@@ -612,8 +660,177 @@ Credits, end & $-.48$ & .05 & .54\\\bottomrule
 
 \paragraph{What this does not show.} Synthetic themes are cleaner than real ones, synthetic speech is not an actor, and the season was designed together with the method. Shared ambience, reused score, stock effects, silence and re-edited openings are absent. These tests can refute the mathematics or the code. They cannot establish accuracy on a real series. The weights of Section~\ref{sec:label} and the trim have not been fitted at all.
 
+\section{Judged by a viewer}\label{sec:review}
+A first run on 137 episodes of eight series, in Appendix~\ref{sec:real}, was judged by the eye that set the rule. Here another person, who did not write the rules, judges every start and end by eye and ear.
+
+\subsection{Method}
+\paragraph{Engine.} The engine judged here is \texttt{engine.py}. It uses the fingerprints, the index, the penalty and the roles of runs of Sections~\ref{sec:finger} to~\ref{sec:season}, then the rules of Sections~\ref{sec:picture} to~\ref{sec:overlay}, each with its own thresholds. It does not use the synchronization of onsets, the joint decoder, the decision rule or the trim. The results below say nothing about those parts.
+
+\paragraph{Answers.}
+A local page plays the seconds around each end point proposed by the engine. The viewer accepts it or marks another instant. When nothing is proposed, the viewer looks at the start or the end of the episode and says whether something was missed. The answers cover 119 episodes of four dramas: the four seasons of \emph{Mr.\ Robot} (45), two of \emph{Dexter} (24), the three of \emph{Dark} (26) and the two of \emph{Andor} (24).
+
+The precision of these answers is not uniform. For the titles of \emph{Mr.\ Robot}, which last a few seconds, the viewer looked for the exact picture. For recaps, openings and credits the viewer placed the cut near the right instant, without looking for it to the picture. For part of \emph{Mr.\ Robot}, a general video model first gave a rough interval, and the viewer then set the instant by hand. We therefore call an end point \emph{right} within 3~s, give the count within 1~s beside it, and looked at the pictures where the difference was larger. That second look led to one change, made with the agreement of the viewer: in \emph{Mr.\ Robot} S03E10 the first answer placed the credits after a last scene of almost four minutes, and the names in fact come before it. One other answer, the end of the credits of S04E12, seems about 14~s early, and is left as it is, against the engine. For the titles, where the answers are exact, the count within 1~s is the one to read.
+
+\subsection{Two new series, frozen rules}\label{sec:frozen}
+The rules were developed on \emph{Mr.\ Robot} and \emph{Dexter}, and those for the credits also on the eight series of Appendix~\ref{sec:real}. They were then frozen, and run on \emph{Dark} and \emph{Andor}, which had not been used for anything. The frozen rules are commit \texttt{e464cdd} of the repository, and no rule was touched before both series were computed and judged. This is the only measure of this paper on series that did not serve to set the rules. It is not blind: the viewer saw each proposal first. Of the 244 end points, 191 are proposals accepted as they were, among them all 100 of the credits. The counts within 1~s below are therefore almost the counts of accepted proposals, and not a measure of precision.
+
+\begin{table}[ht]\centering\small
+\caption{Frozen rules on two series never seen before, 50 episodes. An end point is right within 3~s of the answer; the count within 1~s is in parentheses. ``Found'' counts the segments proposed among those that exist, right or not, and ``invented'' those proposed where there is none.}\label{tab:frozen}
+\begin{tabular}{llrrrr}\toprule
+Series & role & found & invented & start & end\\\midrule
+Dark & recap & none exists & 1/26 & -- & --\\
+ & opening & 26/26 & -- & 26/26 (20) & 16/26 (7)\\
+ & credits & 26/26 & -- & 26/26 (26) & 26/26 (26)\\
+Andor & recap & 22/22 & 0/2 & 21/22 (21) & 21/22 (21)\\
+ & opening & 24/24 & -- & 23/24 (23) & 1/24 (1)\\
+ & credits & 24/24 & -- & 24/24 (24) & 24/24 (24)\\\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:frozen} holds 244 end points, of which 208 are right. The invented recap counts as two more errors: 208 of 246, or 85\%. Within one second the figure is 193, or 78\%. The average hides the main fact. Presence is almost always right, credits and recaps are too, and the ends of openings are wrong two times out of three: in \emph{Dark} the 19 ends more than 1~s away are all too late, by 4.5~s at most, and in \emph{Andor} most are about 35~s too early. In one episode of \emph{Andor} the opening proposed was a theme of the score, five minutes after the true one. The one wrong end of a recap, in \emph{Andor} S02E04, is 102~s too early, and the one wrong start 6.4~s late. The invented recap, in \emph{Dark} S03E03, was a play performed on stage in an earlier episode and performed again: its lines alone gave a margin of 15.8, over the threshold of 10.
+
+That \emph{Dark} has no recap is the word of the viewer, who knows the series well. It was not checked episode by episode, except in the one where the engine proposed a recap.
+
+\paragraph{What the theory allows us to claim.} Theorem~\ref{thm:conformal} counts a proposal that matches no true segment as an infinite overrun. Each of the two series has one. No finite trim can thus be drawn from them, and with two series the best level would be $1/3$ in any case. The frozen engine cannot skip alone. Behind a button its credits and most of its recaps would have served the viewer; its openings would have cost 1 to 4.5~s of story in 19 of the 26 episodes of \emph{Dark}, and the invented recap alone 104~s.
+
+\subsection{Correction, and the four series}
+The failures gave the rules of Section~\ref{sec:ending}, the count of a replay as one proof, and the search of a dark at the habitual distance (Section~\ref{sec:words}). From then on \emph{Dark} and \emph{Andor} are no longer new. Table~\ref{tab:final} gives the result of the same corrected engine on all episodes.
+
+\begin{table}[ht]\centering\small
+\caption{Corrected rules on the 119 episodes that served to set them. Same reading as Table~\ref{tab:frozen}. In \emph{Mr.\ Robot} the opening is a title drawn over the story.}\label{tab:final}
+\begin{tabular}{llrrrr}\toprule
+Series & role & found & invented & start & end\\\midrule
+Mr.\ Robot & recap & 42/42 & 0/3 & 38/42 (34) & 39/42 (28)\\
+ & title & 41/44 & 0/1 & 41/44 (41) & 41/44 (39)\\
+ & credits & 45/45 & -- & 45/45 (43) & 43/45 (9)\\
+Dexter & recap & 23/23 & 0/1 & 22/23 (22) & 23/23 (14)\\
+ & opening & 24/24 & -- & 24/24 (23) & 24/24 (15)\\
+ & credits & 24/24 & -- & 23/24 (22) & 24/24 (24)\\
+Dark & recap & none exists & 0/26 & -- & --\\
+ & opening & 26/26 & -- & 26/26 (20) & 26/26 (14)\\
+ & credits & 26/26 & -- & 26/26 (26) & 26/26 (26)\\
+Andor & recap & 22/22 & 0/2 & 21/22 (21) & 22/22 (21)\\
+ & opening & 24/24 & -- & 24/24 (24) & 24/24 (16)\\
+ & credits & 24/24 & -- & 24/24 (24) & 24/24 (24)\\\midrule
+Total & & 321/324 & 0/33 & 314/324 (300) & 316/324 (230)\\\bottomrule
+\end{tabular}
+\end{table}
+
+In total 630 of 648 end points are right within 3~s (97\%), and 530 within 1~s (82\%). The difference between the two is largest at the ends. Much of it is a choice of the engine and not an error of place: it lands in the middle of a dark passage, where the viewer often marked its first or its last picture, and it keeps the last logo in the credits of \emph{Mr.\ Robot}, which the viewer left out. We count these cases as errors at 1~s. Ten other credits of \emph{Mr.\ Robot} end 1.2 to 2.1~s early, for a reason we did not look for.
+
+\paragraph{What still fails.} Three titles of \emph{Mr.\ Robot} are missing. Each is drawn once in the series: a real shop sign, a parody, another logo. Repetition has nothing to say about them, and the engine says nothing. The ends of three recaps and the starts of six are more than 3~s away, by 10.2~s at most, where cards of the producers follow the clips, where the story runs on without a dark, or where a card opens the recap in only some episodes. One start and two ends of credits complete the list; one of these ends is the doubtful answer of S04E12.
+
+\subsection{Against Intro Skipper}\label{sec:skipper}
+\paragraph{Protocol.} Intro Skipper 12.0.8.0 was run inside Jellyfin 12.4 on the same 119 files, on the same computer, without access to the network. It was run three times: with its default settings; with its two optional searches for recaps, by subtitles and by black frames; and with these searches but without the names of chapters, which Cue does not read either.
+
+End points are a poor common measure. Intro Skipper includes the dark before an opening and goes to the end of the file after the credits, which is a choice and not a mistake. We therefore ask what matters to a viewer. A recap or an opening is \emph{useful} if it covers at least 80\% of the true one and takes at most 5~s outside it. The short passage between a recap and an opening that follows within 12~s is often dark, and is not counted against either program, whether a recap ends in it or an opening starts in it. Credits are useful if they start at most 5~s early and cover at least half. When Intro Skipper gives several segments for a role, the one closest to the answer is kept. It ignores openings under 15~s by default, so these are left out of Table~\ref{tab:skipper}. With them Cue is useful for 113 of 118 openings and titles, and Intro Skipper for 59, with 6 proposals that match nothing.
+
+\begin{table}[ht]\centering\small
+\caption{Useful segments among those that exist, and in parentheses the proposals that match nothing. Last column: seconds of the proposals outside the true segment. What follows the end of the credits is not counted for either program, so a scene lost there would not show. Top: series new to both programs, with the frozen rules of Cue. Bottom: all series, with the corrected rules, which were set on them.}\label{tab:skipper}
+\begin{tabular}{lrrrr}\toprule
+& recaps & openings & credits & outside, s\\\midrule
+\emph{Dark and Andor, 50 episodes} & & & &\\
+Cue, frozen & 21/22 (1) & 26/50 (1) & 50/50 (0) & 182\\
+Intro Skipper, default & 11/22 (10) & 37/50 (0) & 49/50 (0) & 637\\
+\quad with search for recaps & 12/22 (18) & 37/50 (0) & 49/50 (0) & 1162\\
+\quad and without chapters & 12/22 (19) & 26/50 (0) & 47/50 (0) & 1289\\\midrule
+\emph{Four series, 119 episodes} & & & &\\
+Cue, corrected & 84/87 (0) & 74/75 (0) & 118/119 (0) & 107\\
+Intro Skipper, default & 11/87 (10) & 59/75 (0) & 94/119 (1) & 827\\
+\quad with search for recaps & 47/87 (21) & 59/75 (0) & 94/119 (1) & 2121\\
+\quad and without chapters & 42/87 (21) & 47/75 (0) & 92/119 (1) & 2120\\\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Reading.} On new series, the fair comparison, neither program wins everywhere. Credits are equal. Cue finds almost twice as many recaps and invents one where Intro Skipper invents ten or more, all in \emph{Dark}, where it takes the first scene for a recap. Intro Skipper finds more openings, 37 against 26. The whole difference comes from the names of chapters in the second season of \emph{Andor}: 11 of 12 openings with them, none without. In \emph{Dark} it finds all 26 either way, and Cue 25. In the first season of \emph{Andor}, which both programs cut too early, it finds none and Cue one. A program that has good chapters should use them, and Cue does not yet. The corrected engine is ahead in every column of the lower half, but its rules were set on these episodes and those of Intro Skipper were not. This half shows what kinds of series are hard, not who would win on another one. In \emph{Mr.\ Robot}, Intro Skipper finds 22 of 45 credits, since their music changes.
+
+\paragraph{Sensitivity.} With 10~s allowed outside, Intro Skipper with its search for recaps goes to 53/87, 61/75 and 100/119, and Cue to 87/87, 74/75 and 119/119. On the new series the openings become 38 against 27. If the passage before the opening is counted, Intro Skipper, which starts there by choice, falls from 59 to 45 openings of 75, all of the difference in \emph{Dexter}, and one or two recaps in each line; Cue loses none. The order is the same in all these cases.
+
+\paragraph{Bias and time.} The answers started from proposals of Cue, which favours it for small differences. This is one more reason not to compare the two within 1~s. Intro Skipper is faster. It needs 27~minutes for the 119 episodes by default, 32 with the search for recaps, and 51 without chapters, with two files at a time. The seasons of Cue, computed one after the other with six files at a time, add up to 85~minutes. The two durations are not measured under the same load, but the order is clear.
+
+\subsection{What this does not show}
+The viewer saw the proposal before judging, which favours it, and a small error may pass unseen. There is one viewer, and no answer was given twice. Episodes of a series are not independent, so the 246 decisions of Section~\ref{sec:frozen} weigh as two series and no confidence interval is given for them. The four series are dramas of 40 to 70 minutes, in files of good quality with subtitles. Films, comedies and animation were not judged. Two episodes of \emph{Harry Potter} and two of another season of \emph{Dexter}, judged earlier, were not computed again and are not counted. The protocol of Section~\ref{sec:protocol} remains to be carried out.
+
+\section{Protocol for real series}\label{sec:protocol}
+\begin{enumerate}
+\item \textbf{Choice.} At least ten series to fit the weights, nine others for a trim at level $.10$ (Theorem~\ref{thm:conformal}), and a final group as large as possible (Proposition~\ref{prop:audit}), with the same number of consecutive episodes in each, four to six. Cover animation, sitcom, drama, streaming and older broadcast. Include a series without opening, one with a changing opening, one with dialogue over the titles, one with scenes after the credits, and three with regular recaps.
+\item \textbf{Annotation.} For each episode, start and end of each role and of all protected content inside it, to the nearest shot. Marks are set by a person watching the episode, before seeing any output of the engine. A tenth of the episodes is marked twice to measure disagreement.
+\item \textbf{Split.} Always by series, assigned to the three groups at random, since the trim assumes exchangeability. Weights are fitted leaving one series out. The series used for the trim serve for nothing else. A final group is opened once.
+\item \textbf{Measures.} Seconds of story skipped, first and for each episode. Then seconds of residue, segments found, end point errors, and share of episodes with an offer. An abstention is reported as an abstention.
+\item \textbf{Comparisons.} Never skipping, Intro Skipper \cite{introskipper}, repetition alone, and the full engine, so that each stage has to earn its cost.
+\item \textbf{Cost.} Bytes read, processor time, wall time and peak memory for each stage on the target device, with cold and warm caches.
+\end{enumerate}
+
+\section{Specification of the engine}\label{sec:spec}
+\begin{table}[ht]\centering\small
+\caption{The main constants, their origin, and the function of \texttt{research/core.py} that implements it ($^*$: \texttt{experiments.py}, $^\dagger$: \texttt{picture.py}, $^\ddagger$: \texttt{real.py}, $^\S$: \texttt{lines.py}, $^\P$: \texttt{overlay.py}). The functions of the rows on reference and outlier pairs, roles, skip rule, trim and video windows are tested but not called by \texttt{engine.py}.}\label{tab:spec}
+\begin{tabular}{@{}>{\raggedright}p{32mm}>{\raggedright}p{40mm}>{\raggedright}p{35mm}>{\raggedright\arraybackslash}p{34mm}@{}}\toprule
+Choice & Value & Reason & Function\\\midrule
+Rate, hop, window, lag & 8 kHz, 100 ms, 512 ms, 4 & Thm.~\ref{thm:mis}, Table~\ref{tab:recap} & \texttt{fingerprint}\\
+Query phases & 1, or 2 for recaps & Thm.~\ref{thm:mis}, Table~\ref{tab:recap} & \texttt{fingerprint}\\
+Words, probes & $2\times16$ bits, 2 & Thm.~\ref{thm:probe}, Fig.~\ref{fig:words} & \texttt{words}, \texttt{Index}\\
+Vote tile, floor & 30 frames, 6 & Section~\ref{sec:recap}, measured & \texttt{match\_season}$^*$\\
+Cap per word & 64 postings per episode & Section~\ref{sec:index}, chosen & \texttt{Index}\\
+Design flip rate & $p_1=.25$ & \eqref{eq:score}, chosen & \texttt{log\_ratio}\\
+Tempering & $\eta=.466$ in blocks of 5~s, fitted on four real series & Prop.~\ref{prop:temper} & \texttt{temper}\\
+Segment penalty & $\log(\varphi T^2/2\alpha)$, $\alpha=.01$ & Thm.~\ref{thm:false} & \texttt{segment\_penalty}, \texttt{segments}\\
+Reference pairs & all; else distances 1, 3 & Thm.~\ref{thm:sync} & \texttt{synchronize}\\
+Outlier pairs & cycles of 3 and 4, then residuals, within 2 frames & Section~\ref{sec:season}, enumerated & \texttt{consistent}, \texttt{align}\\
+Role of a run & block, recap, source, neutral; 10~s, 2 episodes, half & Section~\ref{sec:recap}, chosen & \texttt{run\_roles}\\
+Stored per frame & 32 signs, 4 positions, silence & Thm.~\ref{thm:probe} & \texttt{pack}\\
+Credits cards & 12 min of key frames, else last 60~s, 1 picture in 12; ink $.4q$, grey 3, transitions $.35$; ends in last 60~s or lasts 20~s & Section~\ref{sec:picture}, set on real series & \texttt{kind}, \texttt{best\_run}, \texttt{proved}$^\dagger$\\
+Scene in credits & $\kappa=10.5$~s, $\sigma=8$~s, fade under 1~s & Prop.~\ref{prop:scene}, set on real series & \texttt{split}, \texttt{first\_story}$^\dagger$\\
+Credits by sound & 20 to 180~s, starts after 70\%, ends in last 3 min & Section~\ref{sec:picture}, chosen & \texttt{cues}$^\ddagger$\\
+Recap in the words & lines already said; end moved to a dark picture by \texttt{engine.py} & Section~\ref{sec:words}, set on real series & \texttt{said\_before}, \texttt{recap}$^\S$\\
+Proof of a recap & margin 10, or announcement, or sound; replay from 13~s & Section~\ref{sec:words}, set on two series & \texttt{margin}, \texttt{scenes}, \texttt{one\_by\_scene}$^\S$\\
+End of an opening & 6 pictures per second, correlation $.8$, gaps of 10~s, 4 episodes in full & Prop.~\ref{prop:median}, set on three series & \texttt{ends\_together}, \texttt{opening\_ends}$^\dagger$\\
+Title over the story & outlines $z$, $\tau$ from $.35$ to $.65$, 3 episodes, $\ell\ge.25$ & Prop.~\ref{prop:outline}, set on one series, false titles measured on another & \texttt{common}, \texttt{scan}$^\P$\\
+Roles & joint decoder & Thm.~\ref{thm:label} & \texttt{decode}, \texttt{marginals}\\
+Skip rule & $g>a/(a+b)$, $a/b=19$ chosen & Thm.~\ref{thm:action} & \texttt{action}\\
+Trim & rank $\lceil(k+1)(1-\alpha)\rceil$ & Thm.~\ref{thm:conformal} & \texttt{conformal\_trim}\\
+Video windows & join gaps up to $k/c$ & Thm.~\ref{thm:merge} & \texttt{merge\_windows}\\\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent The complete engine runs as follows. \texttt{engine.py} does not yet store the prints of step 1, nor carry out the synchronization of step 4, the merging of step 5, or step 7. Of step 8 it gives only the interval, the source of the credits, and the margin and witnesses of a recap.
+\begin{enumerate}
+\item For each new or changed file, read once: decode audio to fingerprints, extract subtitles and, in a later version, read the chapters. Take the audio track in the same language for the whole season, the original one if possible. Store signs, weakest bits, the second phase of the first ten minutes, and subtitles.
+\item Build the index of the season from the stored signs. At the first phase let both episodes of a pair vote, and segment each selected alignment once. Compare the second phase of each episode with earlier episodes only.
+\item On each selected alignment, compute $\eta z_t$ and the runs of \eqref{eq:seg}.
+\item Sort the runs of all phases into block, recap, source and neutral. For each block take the best run of each pair, check cycles, synchronize, and remove pairs with large residuals. Compute the support $c(t)$.
+\item Turn ends of runs into video windows, merge them, decode them at low resolution. Read the key frames of the last twelve minutes in any case, decode the gaps between cards that may hide a scene, and refine both ends of the credits. Read the end of each opening in the pictures that the season shares (Section~\ref{sec:ending}). Extract shots, darkness and text.
+\item Compare the subtitles with those of earlier episodes and find the recaps (Section~\ref{sec:words}). If fewer than half of the episodes have an opening, search a title drawn over the story (Section~\ref{sec:overlay}).
+\item Decode roles and posterior probabilities. Compute $g$ and the best interval for each role. Trim. Move each end point \emph{inwards} to the nearest shot change.
+\item For each role, store the interval, the sources that support it, its probability and, if nothing is offered, the reason. Write a media segment only for a non-empty interval. A person or a program that supervises the library reads this record and never has to guess what the engine did.
+\end{enumerate}
+The audio bias is corrected earlier, by the decoder, whose cuts lie on both sides of each run end. The last move is only a precaution. Moving end points inwards keeps the guarantee of Theorem~\ref{thm:conformal}, since a smaller skip cannot reach more story.
+
+\section{Limits}
+\begin{center}\small
+\captionof{table}{What each rule assumes, and where it is known to fail.}\label{tab:limits}
+\begin{tabular}{@{}>{\raggedright}p{26mm}>{\raggedright}p{54mm}>{\raggedright\arraybackslash}p{62mm}@{}}\toprule
+Rule & Hypothesis & Known failure\\\midrule
+Opening, title & the same sound or the same drawing in most episodes & a title drawn once; a season of one or two episodes\\
+End of an opening & the season shares the pictures of its titles & titles over new scenes: the end given by sound stays\\
+Recap & lines, sounds or a card already met & no subtitles and new music; a story that replays several scenes\\
+End of a recap & a dark passage closes it & the story runs on without a dark; cards follow the clips\\
+Start of a recap & the same as in the season & a dedication, or a scene before the recap\\
+End credits & thin text on a plain or shared ground, near the end of the file & names over moving pictures; a screen of the story longer than the credits\\\bottomrule
+\end{tabular}
+\end{center}
+
+No rule of this paper works for all series, and Table~\ref{tab:limits} says where each one stops. When a hypothesis fails the engine should be silent, and Section~\ref{sec:frozen} shows that it is not always.
+
+The independence assumptions of Sections~\ref{sec:detect} and~\ref{sec:segment} are false for real audio. Tempering repairs their main effect on the null distribution, but only as well as the calibration audio represents the library. Theorem~\ref{thm:conformal} protects against model errors on average over series, not for a given series, and exchangeability fails if a library differs in kind from the calibration set. An opening that appears once, such as that of a film, has no repetition: only the visual and textual cues remain, and abstention will be common. Finally, whether an instrumental opening with story images is skippable is a matter of taste. The ratio $a/b$ is a setting of the viewer, and the mathematics does not choose it.
+
+\section{Conclusion}
+A small set of results fixes most of the sound stage of the engine. Misalignment, not coding, limits the fingerprint. The length needed grows only with the logarithm of the search. One penalty replaces a stack of thresholds there, and carries a false alarm bound once dependence is accounted for. The picture and the words still rest on thresholds set by eye. A joint labelling and a decision by one threshold, set by the ratio of two costs, are proved optimal for their model; whether they do better than the present rules is not measured. Frozen and run on two new series, the engine places 85\% of the end points within three seconds. It is right for almost all end credits, recaps and starts of openings, and wrong for most ends of openings. Intro Skipper is as good on credits there, better on openings where the file names its chapters, and weaker on recaps. The corrected rules reach 97\% on the episodes that served to correct them, and only another new series can say what this is worth. The joint decoder and the trim, which carry the guarantees, are proved and not yet fitted. The protocol of Section~\ref{sec:protocol} says what they need: annotated series, by the dozen and not by the season.
+
+\paragraph{Reproduction.} \texttt{research/check.py} verifies Theorems~\ref{thm:seg}, \ref{thm:label}, \ref{thm:action} and~\ref{thm:merge} by enumeration on random small cases, the equivalence with the hidden Markov model, the cycle test, the removal of two wrong pairs, the roles of runs in seasons with traps, the treatment of silence, the stored form of the probes, the identities of Theorem~\ref{thm:sync}, and the rules for words, replays, edges, openings and titles on made-up cases. \texttt{research/experiments.py} regenerates the synthetic tables and curves from fixed seeds. The programs \texttt{real.py} and \texttt{speed.py} of the same folder produce Tables~\ref{tab:real} and~\ref{tab:speed} from a folder of seasons; \texttt{review.py} draws the pictures around each start and end and counts the false cards. The last column of Table~\ref{tab:real} was judged by eye, by the judge who also set the rule and without a second reading; the verdict on each episode is in \texttt{review.csv}. \texttt{engine.py} runs the present engine on a season and \texttt{judge.py} serves the page of Section~\ref{sec:review}. The answers of the viewer, the proposals of the frozen and of the corrected engine and those of Intro Skipper are in \texttt{paper/data/answers.csv}, and \texttt{score.py} computes Tables~\ref{tab:frozen}, \ref{tab:final} and~\ref{tab:skipper} from them. The counts of Sections~\ref{sec:picture}, \ref{sec:words} and~\ref{sec:overlay} on real series (windows of story, false titles, runs of text) come from runs that are not in the repository. Timings depend on the machine and its load.
+
+\appendix
 \section{First run on real series}\label{sec:real}
-This run tests repetition in sound and the picture rule. It uses neither the joint decoder of Section~\ref{sec:label} nor the safety trim.
+This run tests repetition in sound and the picture rule. It uses neither the joint decoder of Section~\ref{sec:label} nor the safety trim. It was made with the first version of the rule for cards, which knew only light letters on a dark ground, and ended the credits at the first story of $.2$~s.
 
 \paragraph{Data.} Eight complete seasons, 137 episodes, 79 hours: one anime, two cartoons and five live-action dramas, in H.264, HEVC and AV1, from HD to HDR in 4K. Nothing was annotated for this run. The references are the chapters left in the files of the anime by their author, and contact sheets of the pictures around each start and each end found in the other series, inspected by eye.
 
@@ -641,7 +858,7 @@ WandaVision & 9 & 9 & 5 & 9 & 9 & 9\\
 
 A scene follows the credits in at least 11 episodes, the 10 of \emph{Rick and Morty} and one of \emph{Mr.\ Robot}. All are left outside. An earlier version of the rule ended the credits at the key picture after the last card, and lost .5 to 3.8~s of each of these scenes. This is why both ends are refined.
 
-On 35\,757 key pictures taken from minutes 7 to 22, at least one minute before the credits, 20 are classified as cards, and the longest false run lasts 1.3~s. Eleven of the 20 come from two episodes, so they are not independent.
+On 35\,757 key pictures taken from minutes 7 to 22, at least one minute before the credits, 20 are classified as cards, and the longest false run lasts 1.3~s. This count uses the first rule for cards; the present one accepts more pictures, and Section~\ref{sec:picture} gives its false runs. Eleven of the 20 come from two episodes, so they are not independent.
 
 \paragraph{Time.} Table~\ref{tab:speed} gives the time of whole seasons, from the files to the segments, on the four small cores of the laptop. Files were on its internal drive and may have been in the disk cache.
 \begin{table}[ht]\centering\small
@@ -656,105 +873,7 @@ Rick and Morty & 10 & 3.8 & 18 & 25 & 15 & 4 & 3.7\\\bottomrule
 \end{table}
 The target of the project is two minutes for ten episodes of 40 to 60 minutes on a storage device, that is 14.4~s per hour of content at 50 minutes each. Episodes differ in length, so this is the fair unit. Here it is 8.4~s for \emph{Mr.\ Robot}, 9.4 for \emph{Breaking Bad}, 9.8 for \emph{Rick and Morty} and 24.5 for \emph{WandaVision} in 4K. In high definition the margin is a factor of 1.5 to 1.7 only: a device half as fast as these four cores would miss the target. The other four seasons were not timed. The anime, which has no card, takes the costly path where the last minute is decoded in full.
 
-\paragraph{What this does not show.} The thresholds of Section~\ref{sec:picture} were chosen while looking at these eight series, and starts and ends were judged by the same eye that set the rule, not by an independent person. Recaps and openings were not checked against an annotation. Nothing was compared with Intro Skipper. The first audio track of each file was used, which for \emph{The Simpsons} is a dubbed one. The decoder of Section~\ref{sec:label} and the trim were not used.
-
-\section{Judged by a viewer}\label{sec:review}
-The first run was judged by the eye that set the rule. Here another person, who did not write the rules, judges every start and end by eye and ear.
-
-\paragraph{Method.} A local page plays 10~s on each side of each end point proposed by the engine. The viewer accepts it or marks another instant. When nothing is proposed, the viewer looks at the start or the end of the episode and says whether something was missed. The answers cover 38 episodes: 26 of \emph{Dexter}, 10 of \emph{Mr.\ Robot} and 2 of \emph{Harry Potter}. There are 208 answers, of which 50 move or add an instant. An earlier version of the engine made the proposals. The present version is compared with the answers, except on \emph{Harry Potter}, where the search for titles was not run again. A segment is found when the engine proposes one for the same role in the same episode; the table gives the error.
-
-\begin{table}[ht]\centering\small
-\caption{Segments found among those that exist, then the median and the largest absolute error in seconds of their starts and ends. An accepted proposal counts as the truth, hence the medians of zero. In only four cases, all recaps, there was nothing to find, and nothing was proposed.}\label{tab:review}
-\begin{tabular}{llrrrrr}\toprule
-& & & \multicolumn{2}{c}{start} & \multicolumn{2}{c}{end}\\
-Season & role & found & median & largest & median & largest\\\midrule
-Dexter 1 & recap & 11/11 & 0 & 0 & .61 & 1.93\\
- & opening & 12/12 & .44 & 1.48 & 0 & 2.48\\
- & credits & 12/12 & 0 & 5.66 & 0 & 0\\
-Dexter 2 & recap & 12/12 & 0 & 8.36 & .71 & 1.22\\
- & opening & 12/12 & .44 & .54 & 0 & 0\\
- & credits & 12/12 & 0 & 1.07 & 0 & 0\\
-Dexter 3 (2 episodes) & recap & 2/2 & .64 & .83 & 1.52 & 2.51\\
- & opening & 2/2 & .39 & .44 & 0 & 0\\
- & credits & 2/2 & 0 & 0 & 0 & 0\\
-Mr.\ Robot 1 & recap & 9/9 & .33 & 1.12 & 0 & 21.78\\
- & title & 9/10 & .38 & .46 & .53 & .79\\
- & credits & 10/10 & 0 & 0 & 0 & 0\\
-Harry Potter (2 episodes) & opening & 0/2 & -- & -- & -- & --\\
- & credits & 2/2 & 0 & 0 & 0 & 0\\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\paragraph{Reading.} The engine finds 107 of the 110 segments that exist. Among the 214 end points judged, 171 are within half a second of the answer, 195 within one second and 208 within two. Of these end points, 154 are proposals that the viewer accepted. On the 60 that the viewer marked by hand, 29 are within half a second, 46 within one second and 55 within two. These are the harder cases. The six end points of the three missing segments are not counted.
-
-\paragraph{Side of the errors.} The direction matters more than the size. 43 of the 214 end points err on the side of the story, that is a start too early or an end too late: 20 by more than half a second and 12 by more than one second. In \emph{Dexter}, 21 of 25 recap ends are too late, by about half a second. The safety trim of Section~\ref{sec:action} is made for this, and is not applied yet.
-
-\paragraph{Large errors.} The largest errors have few causes. In \emph{Mr.\ Robot} S01E02 the words end the recap 21.8~s too early. In \emph{Dexter} S02E01 the recap starts 8.4~s early. In \emph{Dexter} S01E03 black precedes the credits, which start 5.7~s early. The three missing openings are titles: the two of \emph{Harry Potter}, where two episodes cannot give a drawing common to three, and one of \emph{Mr.\ Robot} drawn in another shape.
-
-\paragraph{Titles on another season.} The rules of Section~\ref{sec:overlay} were designed on the first season of \emph{Mr.\ Robot}. The threshold $.25$ was then chosen after looking at the likeness on pictures of the first three seasons, and the full engine was run on the second season afterwards. This is therefore not an independent test. Ten titles were found in twelve episodes. The pictures around each start and end show that all ten are right. One of the two other episodes draws its title in another style; the other is the second half of a double episode and seems to have none. Over the three seasons, the likeness of true titles goes from $.34$ to $.74$, against $.14$ at most elsewhere. The titles last from about 3 to 12~s: no duration is assumed below 15~s on each side.
-
-\paragraph{What this does not show.} The viewer saw the proposal before judging, which favours it: an error of a few tenths of a second may be accepted. There is one viewer. The rules were improved with these answers, so Table~\ref{tab:review} measures a fit, not a prediction. Two of the three series are of the same kind, a drama of an hour. The protocol of Section~\ref{sec:protocol} remains to be carried out.
-
-\section{Protocol for real series}\label{sec:protocol}
-\begin{enumerate}
-\item \textbf{Choice.} At least ten series to fit the weights, nine others for a trim at level $.10$ (Theorem~\ref{thm:conformal}), and a final group as large as possible (Proposition~\ref{prop:audit}), with the same number of consecutive episodes in each, four to six. Cover animation, sitcom, drama, streaming and older broadcast. Include a series without opening, one with a changing opening, one with dialogue over the titles, one with scenes after the credits, and three with regular recaps.
-\item \textbf{Annotation.} For each episode, start and end of each role and of all protected content inside it, to the nearest shot. Marks are set by a person watching the episode, before seeing any output of the engine. A tenth of the episodes is marked twice to measure disagreement.
-\item \textbf{Split.} Always by series, assigned to the three groups at random, since the trim assumes exchangeability. Weights are fitted leaving one series out. The series used for the trim serve for nothing else. A final group is opened once.
-\item \textbf{Measures.} Seconds of story skipped, first and for each episode. Then seconds of residue, segments found, end point errors, and share of episodes with an offer. An abstention is reported as an abstention.
-\item \textbf{Comparisons.} Never skipping, Intro Skipper \cite{introskipper}, repetition alone, and the full engine, so that each stage has to earn its cost.
-\item \textbf{Cost.} Bytes read, processor time, wall time and peak memory for each stage on the target device, with cold and warm caches.
-\end{enumerate}
-
-\section{Specification of the engine}\label{sec:spec}
-\begin{table}[ht]\centering\small
-\caption{The main constants, their origin, and the function of \texttt{research/core.py} that implements it ($^*$: \texttt{experiments.py}, $^\dagger$: \texttt{picture.py}, $^\ddagger$: \texttt{real.py}, $^\S$: \texttt{lines.py}, $^\P$: \texttt{overlay.py}).}\label{tab:spec}
-\begin{tabular}{@{}>{\raggedright}p{32mm}>{\raggedright}p{40mm}>{\raggedright}p{35mm}>{\raggedright\arraybackslash}p{34mm}@{}}\toprule
-Choice & Value & Reason & Function\\\midrule
-Rate, hop, window, lag & 8 kHz, 100 ms, 512 ms, 4 & Thm.~\ref{thm:mis}, Table~\ref{tab:recap} & \texttt{fingerprint}\\
-Query phases & 1, or 2 for recaps & Thm.~\ref{thm:mis}, Table~\ref{tab:recap} & \texttt{fingerprint}\\
-Words, probes & $2\times16$ bits, 2 & Thm.~\ref{thm:probe}, Fig.~\ref{fig:words} & \texttt{words}, \texttt{Index}\\
-Vote tile, floor & 30 frames, 6 & Section~\ref{sec:recap}, measured & \texttt{match\_season}$^*$\\
-Cap per word & 64 postings per episode & Section~\ref{sec:index}, chosen & \texttt{Index}\\
-Design flip rate & $p_1=.25$ & \eqref{eq:score}, chosen & \texttt{log\_ratio}\\
-Tempering & $\eta=.466$ in blocks of 5~s, fitted on four real series & Prop.~\ref{prop:temper} & \texttt{temper}\\
-Segment penalty & $\log(\varphi T^2/2\alpha)$, $\alpha=.01$ & Thm.~\ref{thm:false} & \texttt{segment\_penalty}, \texttt{segments}\\
-Reference pairs & all; else distances 1, 3 & Thm.~\ref{thm:sync} & \texttt{synchronize}\\
-Outlier pairs & cycles of 3 and 4, then residuals, within 2 frames & Section~\ref{sec:season}, enumerated & \texttt{consistent}, \texttt{align}\\
-Role of a run & block, recap, source, neutral; 10~s, 2 episodes, half & Section~\ref{sec:recap}, chosen & \texttt{run\_roles}\\
-Stored per frame & 32 signs, 4 positions, silence & Thm.~\ref{thm:probe} & \texttt{pack}\\
-Credits cards & 12 min of key frames, else last 60~s, 1 picture in 12; ink $.4q$, grey 3, transitions $.35$ & Section~\ref{sec:picture}, set on real series & \texttt{kind}, \texttt{best\_run}$^\dagger$\\
-Scene in credits & $\kappa=10.5$~s, $\sigma=8$~s, fade $.2$~s & Prop.~\ref{prop:scene}, set on real series & \texttt{split}, \texttt{first\_story}$^\dagger$\\
-Credits by sound & 20 to 180~s, starts after 70\%, ends in last 3 min & Section~\ref{sec:picture}, chosen & \texttt{cues}$^\ddagger$\\
-Recap in the words & lines already said; end moved to a dark picture by \texttt{engine.py} & Section~\ref{sec:words}, set on real series & \texttt{said\_before}, \texttt{recap}$^\S$\\
-Title over the story & outlines $z$, $\tau$ from $.35$ to $.65$, 3 episodes, $\ell\ge.25$ & Prop.~\ref{prop:outline}, set on three seasons of one series & \texttt{common}, \texttt{scan}$^\P$\\
-Roles & joint decoder & Thm.~\ref{thm:label} & \texttt{decode}, \texttt{marginals}\\
-Skip rule & $g>a/(a+b)$, $a/b=19$ chosen & Thm.~\ref{thm:action} & \texttt{action}\\
-Trim & rank $\lceil(k+1)(1-\alpha)\rceil$ & Thm.~\ref{thm:conformal} & \texttt{conformal\_trim}\\
-Video windows & join gaps up to $k/c$ & Thm.~\ref{thm:merge} & \texttt{merge\_windows}\\\bottomrule
-\end{tabular}
-\end{table}
-
-\noindent For a season, the engine runs:
-\begin{enumerate}
-\item For each new or changed file, read once: decode audio to fingerprints, extract subtitles, read the chapters. Take the audio track in the same language for the whole season, the original one if possible. Store signs, weakest bits, the second phase of the first ten minutes, and subtitles.
-\item Build the index of the season from the stored signs. At the first phase let both episodes of a pair vote, and segment each selected alignment once. Compare the second phase of each episode with earlier episodes only.
-\item On each selected alignment, compute $\eta z_t$ and the runs of \eqref{eq:seg}.
-\item Sort the runs of all phases into block, recap, source and neutral. For each block take the best run of each pair, check cycles, synchronize, and remove pairs with large residuals. Compute the support $c(t)$.
-\item Turn ends of runs into video windows, merge them, decode them at low resolution. Read the key frames of the last twelve minutes in any case, decode the gaps between cards that may hide a scene, and refine both ends of the credits. Extract shots, darkness and text.
-\item Compare the subtitles with those of earlier episodes and find the recaps (Section~\ref{sec:words}). If fewer than half of the episodes have an opening, search a title drawn over the story (Section~\ref{sec:overlay}).
-\item Decode roles and posterior probabilities. Compute $g$ and the best interval for each role. Trim. Move each end point \emph{inwards} to the nearest shot change.
-\item For each role, store the interval, the sources that support it, its probability and, if nothing is offered, the reason. Write a media segment only for a non-empty interval. A person or a program that supervises the library reads this record and never has to guess what the engine did.
-\end{enumerate}
-The audio bias is corrected earlier, by the decoder, whose cuts lie on both sides of each run end. The last move is only a precaution. Moving end points inwards keeps the guarantee of Theorem~\ref{thm:conformal}, since a smaller skip cannot reach more story.
-
-\section{Limits}
-The independence assumptions of Sections~\ref{sec:detect} and~\ref{sec:segment} are false for real audio. Tempering repairs their main effect on the null distribution, but only as well as the calibration audio represents the library. Theorem~\ref{thm:conformal} protects against model errors on average over series, not for a given series, and exchangeability fails if a library differs in kind from the calibration set. An opening that appears once, such as that of a film, has no repetition: only the visual and textual cues remain, and abstention will be common. Finally, whether an instrumental opening with story images is skippable is a matter of taste. The ratio $a/b$ is a setting of the viewer, and the mathematics does not choose it.
-
-\section{Conclusion}
-A small set of results is enough to fix an engine. Misalignment, not coding, limits the fingerprint. The length needed grows only with the logarithm of the search. One penalty replaces a stack of thresholds and carries a false alarm bound once dependence is accounted for. Roles must be decided jointly, and the final decision is a threshold on one probability, set by the ratio of two costs. A first run on real series finds almost all end credits, with thresholds set on the same series. Compared with the answers of one viewer on 38 episodes, the engine finds 107 of 110 segments, recaps and titles included, under the same reservation. The open question is empirical: how good can $g$ be made on real series, and for how much computation. The protocol of Section~\ref{sec:protocol} is designed to answer it.
-
-\paragraph{Reproduction.} \texttt{research/check.py} verifies Theorems~\ref{thm:seg}, \ref{thm:label}, \ref{thm:action} and~\ref{thm:merge} by enumeration on random small cases, the equivalence with the hidden Markov model, the cycle test, the removal of two wrong pairs, the roles of runs in seasons with traps, the treatment of silence, the stored form of the probes, the identities of Theorem~\ref{thm:sync}, and the rules for words, edges and titles on made-up cases. \texttt{research/experiments.py} regenerates the synthetic tables and curves from fixed seeds. The programs \texttt{real.py} and \texttt{speed.py} of the same folder produce Tables~\ref{tab:real} and~\ref{tab:speed} from a folder of seasons; \texttt{review.py} draws the pictures around each start and end and counts the false cards. The last column of Table~\ref{tab:real} was judged by eye, by the judge who also set the rule and without a second reading; the verdict on each episode is in \texttt{review.csv}. \texttt{engine.py} runs the present engine on a season and \texttt{judge.py} serves the page of Section~\ref{sec:review}. The answers behind Table~\ref{tab:review} are not in the repository. Timings depend on the machine and its load.
+\paragraph{What this does not show.} The thresholds of Section~\ref{sec:picture} were chosen while looking at these eight series, and starts and ends were judged by the same eye that set the rule, not by an independent person. Recaps and openings were not checked against an annotation. The first audio track of each file was used, which for \emph{The Simpsons} is a dubbed one. The decoder of Section~\ref{sec:label} and the trim were not used.
 
 \begin{thebibliography}{99}\footnotesize\setlength{\itemsep}{0pt}
 \bibitem{barooah} P. Barooah and J. P. Hespanha. Estimation from relative measurements: electrical analogy and large graphs. \emph{IEEE Transactions on Signal Processing}, 56(6):2181--2193, 2008.

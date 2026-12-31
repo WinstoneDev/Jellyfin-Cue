@@ -41,25 +41,37 @@ Cue looks at a whole season and finds where each episode has its **recap**, its 
 | | Sound | Subtitles | Picture |
 |---|---|---|---|
 | **Recap** | clips heard in an earlier episode | lines said in an earlier episode | "Previously on" card, fade to black |
-| **Intro** | music shared by the season | | title drawn over a scene |
+| **Intro** | music shared by the season | | last picture shared by the season, title drawn over a scene |
 | **End credits** | music shared by the season | | text on a dark background |
 
 ## Results
 
-One viewer checked every start and end below by eye and ear, on a review page that is part of the project.
+One viewer, who did not write the rules, checked every start and end by eye and ear, on a review page that is part of the project. An end point is right when it is within 3 seconds of the answer.
 
-| Season | Recaps found | Intros found | End credits found |
+**On two series the engine had never seen**, with its rules frozen before the test (50 episodes):
+
+| | Proposed | Starts right | Ends right |
 |---|---|---|---|
-| Dexter, season 1 | 11 / 11 | 12 / 12 | 12 / 12 |
-| Dexter, season 2 | 12 / 12 | 12 / 12 | 12 / 12 |
-| Dexter, season 3, first two episodes | 2 / 2 | 2 / 2 | 2 / 2 |
-| Mr. Robot, season 1 | 9 / 9 | 9 / 10 | 10 / 10 |
-| Harry Potter, first two episodes | none to find | 0 / 2 | 2 / 2 |
+| Recaps | 22 / 22, and 1 invented | 21 / 22 | 21 / 22 |
+| Intros | 50 / 50 | 49 / 50 | **17 / 50** |
+| End credits | 50 / 50 | 50 / 50 | 50 / 50 |
 
-Only four episodes had nothing to find in one of these columns, and nothing was reported there. Most cuts are within one second of the viewer's choice. The worst errors are a recap that ends 22 s too early, one that starts 8 s too early, and credits that start 6 s too early.
+That is 208 right out of 246 (85 %). The ends of intros were the weak point. They were then corrected, and the engine now agrees with the viewer on 630 of 648 end points (97 %) over 119 episodes of *Mr. Robot*, *Dexter*, *Dark* and *Andor*.
 
 > [!NOTE]
-> Read these numbers with care. The rules were improved with the help of these same answers, and the viewer saw the proposal of the engine before judging. One cut in five falls on the side of the story, most often by less than half a second. A blind test on new series and a comparison with [Intro Skipper](https://github.com/intro-skipper/intro-skipper) are still to be done.
+> The 97 % is not a promise for your library: these episodes helped to correct the engine. The 85 % is the only figure measured on unseen series. The viewer also saw the proposal of the engine before judging.
+
+### Compared with Intro Skipper
+
+Same files, same computer, with [Intro Skipper](https://github.com/intro-skipper/intro-skipper) 12.0.8.0. A segment counts when a viewer could really skip it: at least 80 % of it covered, and at most 5 seconds outside it.
+
+| Two unseen series, 50 episodes | Recaps | Intros | End credits |
+|---|---|---|---|
+| Cue, frozen rules | **21 / 22**, 1 invented | 26 / 50 | 50 / 50 |
+| Intro Skipper, default settings | 11 / 22, 10 invented | **37 / 50** | 49 / 50 |
+| Intro Skipper, recap searches on | 12 / 22, 18 invented | **37 / 50** | 49 / 50 |
+
+Cue was ahead on recaps, Intro Skipper on intros: its lead of 11 comes from the named chapters of one season of *Andor*, which Cue does not use yet. Intro Skipper is also faster, and is a finished plugin. The corrected Cue does better than this on the same series, but only a new series can confirm it. The [paper](paper/cue.pdf) gives all the figures, and `python research/score.py` computes them again from the [answers](paper/data/answers.csv).
 
 ## Requirements
 
@@ -76,7 +88,7 @@ Weaker machines have not been tried, so the true minimum is not known yet. If yo
 <details>
 <summary><b>Time for a whole season on this machine</b></summary>
 
-Four files at a time, nothing stored before.
+Four files at a time, nothing stored before. Measured with an earlier version of the engine, to be measured again.
 
 | Season | Episodes | Hours of video | Time |
 |---|---|---|---|
@@ -129,7 +141,8 @@ python engine.py <season folder> [files at a time] [hardware decoder]
 - [x] Titles drawn over a scene
 - [x] Page to review each cut by eye and ear
 - [ ] Hardware decoding for the whole picture stage
-- [ ] Blind test on new series, comparison with Intro Skipper
+- [x] Test on two unseen series, comparison with Intro Skipper
+- [ ] Confirm the corrected rules on another unseen series
 - [ ] Jellyfin plugin, with skip buttons
 - [ ] Version 1.0
 - [ ] Optional local assistant that reviews doubtful results
@@ -142,9 +155,10 @@ python engine.py <season folder> [files at a time] [hardware decoder]
 | [`research/engine.py`](research/engine.py) | A whole season, from the files to the segments |
 | [`research/core.py`](research/core.py) | Sound: fingerprints, matching, segmentation |
 | [`research/lines.py`](research/lines.py), [`matroska.py`](research/matroska.py) | Subtitles: reading them, finding recaps |
-| [`research/picture.py`](research/picture.py) | End credits in the picture |
+| [`research/picture.py`](research/picture.py) | End credits, and ends of intros, in the picture |
 | [`research/overlay.py`](research/overlay.py) | Titles drawn over a scene |
 | [`research/judge.py`](research/judge.py) | The review page |
+| [`research/score.py`](research/score.py) | The results above, from the answers of the viewer |
 | [`research/check.py`](research/check.py) | Checks of the theorems and of each rule |
 | [`research/experiments.py`](research/experiments.py), [`real.py`](research/real.py) | The experiments of the paper |
 
