@@ -384,7 +384,7 @@ def edges():
     hush[950:1000] = True
     assert engine.after_silence((96.8, 180.), hush) == (100., 180.) and engine.after_silence((90., 180.), hush) == (90., 180.)
     assert engine.after_silence(None, hush) is None
-    assert engine.pauses([(1, 3), (3.5, 6), (9, 10)], 1, 12) == [(5.5, 9.5), (9.5, 12)] and engine.landing((10, 14)) == 10.5
+    assert engine.pauses([(1, 3), (3.5, 6), (9, 10)], 1, 12) == [(5.5, 9.5), (9.5, 12)] and engine.landing((10, 14)) == 12 and engine.landing((10, 30), [(14, 15)]) == 12
     with tempfile.TemporaryDirectory() as folder:
         for name in ('Cue.2006.S01.1080p', 'Cue.SEASON.02.S02.x265', 'Cue.S03', 'Cut.S02'):
             (Path(folder) / name).mkdir()

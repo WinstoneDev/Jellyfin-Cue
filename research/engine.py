@@ -23,7 +23,6 @@ HEAD, TAIL = 900, 720                                        # seconds of sound
 ETA = .466                                                   # tempering measured by real.py
 CLIP = 1.                                                    # shortest run of sound that counts as a clip
 CLOSED = 1.                                                  # shortest dark that closes a recap before its last old line
-TAILED = 10                                                  # seconds from the last clip of a recap to its dark, if the clip is long
 CARDS = 20                                                   # seconds where the card that announces a recap is searched
 SOON = 45                                                    # latest first old line of a recap that opens its episode
 QUIET = .001                                                 # level of a silent tenth of a second: -60 dB
@@ -88,9 +87,10 @@ def pauses(said, start, stop):
     return [(max(start, a - .5), min(stop, b + .5)) for a, b in zip(ends, starts) if b - a >= 1]
 
 
-def landing(dark):
-    """Half a second into the dark: past the last picture of the recap, and before anything new."""
-    return dark[0] + min(.5, (dark[1] - dark[0]) / 2)
+def landing(dark, said=()):
+    """Middle of the dark, before anybody speaks: a player that lands a little early or late still lands in the dark."""
+    stop = min([a for a, _ in said if dark[0] < a < dark[1]], default=dark[1])
+    return (dark[0] + stop) / 2
 
 
 def finish(path, found, opening, said=(), enough=lambda t: False, scenes=()):
@@ -98,21 +98,17 @@ def finish(path, found, opening, said=(), enough=lambda t: False, scenes=()):
 
     Clips follow each other without a long dark, so the first one closes the recap, even if old lines come back later:
     the story may replay a scene. enough(t): whether the lines before t are a recap by themselves.
-    scenes: those played again. The first one closes the recap too, unless a dark comes soon after: it was a long clip.
+    scenes: those played again. The first one closes the recap only if no dark does: before a dark, it is a long clip.
     Without dark there, and when the last lines are weak evidence, it is searched back to the last strong one."""
     if not found:
         return found, None
     again = next((v for v in scenes if found[0] < v[0] < found[1] and enough(v[0])), None)
     for a, b in pauses(said, found[0], found[1] - picture.BEFORE):
-        if again and a > again[1] + TAILED:
-            break
         if enough(a):
             t, frames = picture.grab(path, a, b - a)
             dark = picture.longest_dark(t, picture.kind(frames))
-            if dark and dark[1] - dark[0] >= CLOSED and (not again or dark[0] <= again[1] + TAILED):
-                return (found[0], landing(dark), found[2]), None
-    if again and again[1] + TAILED < found[1]:
-        return (found[0], again[0], found[2]), None
+            if dark and dark[1] - dark[0] >= CLOSED:
+                return (found[0], landing(dark, said), found[2]), None
     stop = found[1] + picture.AFTER
     if opening and found[0] < opening[0]:
         stop = min(stop, opening[0] + 1)
@@ -124,7 +120,7 @@ def finish(path, found, opening, said=(), enough=lambda t: False, scenes=()):
     if not dark and back < start:
         t, more = picture.grab(path, back, start - back)
         dark = picture.longest_dark(t, picture.kind(more))
-    end = landing(dark) if dark else again[0] if again else found[1]
+    end = landing(dark, said) if dark else again[0] if again else found[1]
     return (found[0], end, found[2]), frames[kinds == picture.CARD]
 
 
@@ -242,9 +238,10 @@ def analyse(files, workers=4, clock=None, past=()):
         asked.append((row, [x.start for x in said or [] if x.marker], [c for c in role['recap'] if c[1] - c[0] >= CLIP],
                       cue['opening'], length))
         found = find_recap(*asked[-1])
-        k, away = len(out), lambda t: not any(a <= t < b for a, b in played[-1])
+        k, away = len(out), lambda t: not any(a <= t < b for a, b in played_late)
         played.append(lines.scenes(said or [], row, old + [x or [] for _, _, x in episodes[:k]]))
-        if found and played[-1]:                             # a scene played again is no proof of a recap
+        played_late = [v for v in played[-1] if v[0] >= CARDS]
+        if found and played_late:                            # a scene played again is no proof of a recap, unless it opens the episode
             r, s, c, *rest = asked[-1]
             if not find_recap([v for v in r if away(v[0].start)], s, [v for v in c if away(v[0])], *rest):
                 found = None
