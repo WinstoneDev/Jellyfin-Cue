@@ -13,7 +13,7 @@ import numpy as np
 CACHE = Path(__file__).parent / '.cache' / 'picture'
 VIDEO = {'.mkv', '.mp4', '.avi', '.m4v'}
 W, H, TAIL = 320, 180, 720
-DECODER = None                                              # hardware decoder of ffmpeg for key frames: d3d11va, vaapi, qsv
+DECODER = None                                              # hardware decoder of ffmpeg where few frames are read: d3d11va, vaapi, qsv
 
 LONG_GAP, SCENE, FADE = 10.5, 8, .2                          # seconds
 STORY, BLACK, CARD = 0, 1, 2
@@ -24,21 +24,26 @@ FIRST, TWIN = 60, .9                                        # seconds searched f
 
 
 def kind(frames, least=10, most_grey=3, thin=.35):
-    """Story picture, black picture, or card: thin light ink on a dark ground with almost no grey around it."""
+    """Story picture, empty picture, or card: thin ink on a plain ground with almost no grey around it.
+
+    The ground may have any level: white names on black, black names on white, a title on a red screen. An empty
+    picture is the ground alone, black in most series."""
     out = np.zeros(len(frames), 'i1')
     for k, frame in enumerate(frames):
         x = frame.astype('i2')
         x -= int(np.median(x))
-        if np.median(frame) > 30:
-            continue
-        if (x > least).mean() < .0005:
+        light, dark = (x > least).sum(), (x < -least).sum()
+        if dark > light:
+            x, light, dark = -x, dark, light
+        if light + dark < .0005 * x.size:
             out[k] = BLACK
             continue
-        peak = np.partition(x, -29, axis=None)[-29]           # brightest .05%: the ink, whatever its level
+        peak = np.partition(x, -29, axis=None)[-29]           # strongest .05%: the ink, whatever its level
         ink = x > max(least, .4 * peak)
         grey = ((np.abs(x) > 2) & ~ink).sum()
         steps = (ink[:, 1:] != ink[:, :-1]).sum()
-        if steps > thin * ink.sum() and grey <= most_grey * ink.sum():
+        bold = steps > .2 * ink.sum() and grey <= .5 * ink.sum()        # thick letters need a cleaner ground
+        if bold or steps > thin * ink.sum() and grey <= most_grey * ink.sum():
             out[k] = CARD
     return out
 
@@ -105,9 +110,11 @@ def credits(path):
         return at, kind(pictures)
 
     run = best_run(kinds)
-    if run is None:                                          # key frames too sparse: look at the last minute
-        t, kinds = (v[::12] for v in look(max(0, length - 60), length + 1))
-        run = best_run(kinds)
+    if run is None or t[run[1]] < length - 60:               # key frames too sparse, or a screen in the story: look at
+        at, seen = (v[::12] for v in look(max(0, length - 60), length + 1))                   # the last minute
+        late = best_run(seen)
+        if late and (run is None or at[late[1]] - at[late[0]] > t[run[1]] - t[run[0]]):       # longest shown wins
+            t, kinds, run = at, seen, late
     run = run and split(t, kinds, run, look)
     if run is None:
         return None, decoded
@@ -257,7 +264,7 @@ def titles(path, shown, spoken):
 
 def grab(path, start, seconds, skip='none'):
     """Times and small grey frames between two instants. skip: 'nokey' for key frames only, 'none' for every frame."""
-    hardware = ['-hwaccel', DECODER] if DECODER and skip == 'nokey' else []
+    hardware = ['-hwaccel', DECODER] if DECODER and skip != 'none' else []
     run = subprocess.run(['ffmpeg', '-hide_banner', '-nostdin', *hardware, '-skip_frame', skip, '-copyts',
                           '-ss', f'{start:.3f}', '-i', str(path), '-to', f'{start + seconds:.3f}', '-map', '0:v:0', '-an', '-sn',
                           '-vf', f'scale={W}:{H}:flags=area,format=gray,showinfo', '-fps_mode', 'passthrough',

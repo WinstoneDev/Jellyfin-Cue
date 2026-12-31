@@ -235,6 +235,9 @@ def cards():
     assert picture.kind(text)[0] == picture.BLACK
     text[0, 60:120:6, 80:240:4] = 200
     assert picture.kind(text)[0] == picture.CARD
+    for page in (230 - text, 60 + text // 2):                # dark ink on white, light ink on a coloured ground
+        assert picture.kind(page)[0] == picture.CARD
+    assert picture.kind(np.full_like(text, 58))[0] == picture.BLACK
     night = text + (rng.integers(0, 12, text.shape)).astype('u1')
     assert picture.kind(night)[0] == picture.STORY
 
@@ -294,6 +297,9 @@ def whole():
     assert abs(cue[0] - 40.6) < .2, cue
     cue = run([(story, 20), (card, 10)] + end, [0, 10, 22, 30.3, 51, 60, 70, 80])
     assert abs(cue[0] - 50.6) < .2, cue
+    screen = [(story, 200), (card, 5), (story, 300), (card, 25)]   # a computer in the story, and no key picture at the end
+    cue = run(screen, np.r_[0:200:10, 200.5, 202, 204, 210:500:10])
+    assert abs(cue[0] - 505) < .2, cue
     found = 0
     for _ in range(4000):
         plan = [(story, rng.uniform(15, 40)), (card, rng.choice([0, rng.uniform(2, 20)])), (black, rng.uniform(0, 3)),
@@ -378,6 +384,7 @@ def edges():
     hush[950:1000] = True
     assert engine.after_silence((96.8, 180.), hush) == (100., 180.) and engine.after_silence((90., 180.), hush) == (90., 180.)
     assert engine.after_silence(None, hush) is None
+    assert engine.pauses([(1, 3), (3.5, 6), (9, 10)], 1, 12) == [(5.5, 9.5), (9.5, 12)] and engine.landing((10, 14)) == 10.5
     with tempfile.TemporaryDirectory() as folder:
         for name in ('Cue.2006.S01.1080p', 'Cue.SEASON.02.S02.x265', 'Cue.S03', 'Cut.S02'):
             (Path(folder) / name).mkdir()

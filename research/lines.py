@@ -18,6 +18,7 @@ Line = namedtuple('Line', 'start end key long marker')       # key: tuple of wor
 RECAP, STORY = .6, .02                                       # chance that a line was already said, in a recap and in story
 LETTERS = 12                                                 # shapes in a row that stand for four words
 ALPHA, HEAD = .01, 300                                       # false recaps allowed by episode; seconds searched
+REPLAY = 13                                                  # shortest scene played again, in seconds
 LEAD = 15                                                    # seconds between the announcement and a known line
 GAIN, LOSS = math.log(RECAP / STORY), math.log((1 - RECAP) / (1 - STORY))
 SPOKEN = math.log(.3 / .0003)                                # weight of an announcement: common in a recap, rare in story
@@ -196,6 +197,50 @@ def said_before(season, past=()):
                 row.append((x, 2 * sum(u in known for u in rare) >= len(rare)))
         known.update(u for x in lines if x.long for u in grams(x.key))
         out.append(row)
+    return out
+
+
+def scenes(said, row, earlier, share=.25, jump=90, pause=25):
+    """Scenes of earlier episodes played again: runs whose known lines all come from one place, in the same order.
+
+    The clips of a recap come from many places; a story that starts where another stopped comes from one.
+    said, row: lines of the episode and what said_before() tells of them. earlier: lines of each earlier episode.
+    share: groups of words in common for a line to come from there. jump: longest cut inside the scene."""
+    source = defaultdict(list)
+    for q, lines in enumerate(earlier):
+        for k, x in enumerate(lines):
+            if x.long and x.start is not None:
+                for u in set(grams(x.key)):
+                    source[u].append((q, k, x.start))
+    old, seen = {id(x) for x, known in row if known}, []
+    for x in said:
+        if x.start >= HEAD:
+            break
+        if x.long:
+            g, count = set(grams(x.key)), defaultdict(int)
+            for u in g:
+                for place in source.get(u, ()):
+                    count[place] += 1
+            near = [(q, t) for (q, _, t), n in count.items() if n >= share * len(g)]
+            if near and (id(x) in old or len(near) <= 2):
+                seen.append((x.start, x.end, near, id(x) in old))
+    out, k = [], 0
+    while k < len(seen):
+        last = k
+        for q, t in seen[k][2]:
+            m = k
+            for j in range(k + 1, len(seen)):
+                if seen[j][0] - seen[m][1] > pause:
+                    break
+                after = [b for p, b in seen[j][2] if p == q and 0 <= b - t <= jump]
+                if after:
+                    t, m = min(after), j
+                elif seen[j][3]:                             # a known line from elsewhere: these are clips
+                    break
+            last = max(last, m)
+        if seen[last][1] - seen[k][0] >= REPLAY:
+            out.append((seen[k][0], seen[last][1]))
+        k = last + 1
     return out
 
 
