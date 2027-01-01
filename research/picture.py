@@ -269,6 +269,11 @@ def ground(frames, side=9):
     return x / np.maximum(np.linalg.norm(x, axis=1, keepdims=True), 1)
 
 
+def lit(grounds, kinds):
+    """Grounds that can be shared. All that is left of a black picture is the edge of its bars: a dark scene has the same."""
+    return np.where((kinds == BLACK)[:, None], 0, grounds)
+
+
 def closing(t, likeness, kinds, until):
     """First key picture of the unbroken run of credits that stops at picture `until`, or None.
 
@@ -315,7 +320,8 @@ def repeated(files, spans, workers=4):
     for path in files:
         t, frames, length = load(path)
         keep = t > length - LATE
-        seen.append((t[keep], ground(frames[keep]), kind(frames[keep]), length))
+        kinds = kind(frames[keep])
+        seen.append((t[keep], lit(ground(frames[keep]), kinds), kinds, length))
 
     def one(q):
         t, x, kinds, length = seen[q]

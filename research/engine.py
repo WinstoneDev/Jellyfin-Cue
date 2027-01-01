@@ -128,12 +128,15 @@ def finish(path, found, opening, said=(), enough=lambda t: False, scenes=(), rea
 
 
 def witnesses(found, margin, spoken, clips):
-    """What proves a recap: enough known lines, an announcement read or seen, sound of an earlier episode inside it."""
+    """What proves a recap: enough known lines, or an announcement read or seen.
+
+    Sound of an earlier episode inside it confirms, but proves nothing alone: a scene played again has it too, and so has music."""
     if not found:
         return []
     a, b = found[:2]
-    return [name for name, here in (('lines', margin >= SURE), ('announced', any(a - lines.LEAD <= t < b for t in spoken)),
+    proof = [name for name, here in (('lines', margin >= SURE), ('announced', any(a - lines.LEAD <= t < b for t in spoken)),
                                     ('sound', any(x < b and y > a for x, y in clips))) if here]
+    return [] if proof == ['sound'] else proof
 
 
 def open_ended(found, closed, scenes):

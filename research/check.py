@@ -333,6 +333,11 @@ def grounds():
         seen.append(picture.ground(np.uint8(np.clip(frames, 0, 255))))
     like = np.minimum((seen[0] @ seen[1].T).max(1), (seen[0] @ seen[2].T).max(1))
     assert like[:6].max() < picture.NEAR and like[6:].min() > picture.SAME, like
+    bars = np.full((3, picture.H, picture.W), 2, 'u1')       # a dark scene, a black picture with the same bars, a card
+    bars[:, :20], bars[:, -20:] = 0, 0
+    bars[0, 60:120, 100:140], bars[2, 60:120, 80:240:3] = 4, 200
+    kinds, dark = np.array([picture.STORY, picture.BLACK, picture.CARD], 'i1'), picture.ground(bars)
+    assert dark[0] @ dark[1] > picture.NEAR and not picture.lit(dark, kinds)[1].any() and picture.lit(dark, kinds)[2].any()
     assert picture.closing(np.arange(10.) * 10, like, np.zeros(10, 'i1'), 10) == 6
     like[8] = 0                                              # a page of this episode only
     assert picture.closing(np.arange(10.) * 10, like, np.zeros(10, 'i1'), 10) == 6
@@ -515,6 +520,7 @@ def doubtful():
     assert engine.witnesses((1., 50.), engine.SURE, [], []) == ['lines']
     assert engine.witnesses((1., 50.), 2, [], []) == [] == engine.witnesses((1., 50.), 2, [200.], [(200., 204.)])
     assert engine.witnesses((1., 50.), 2, [1.], [(20., 24.)]) == ['announced', 'sound']
+    assert engine.witnesses((1., 50.), 2, [], [(20., 24.)]) == []          # a scene played again, or music
     assert engine.witnesses(None, 99, [1.], []) == []
 
 
