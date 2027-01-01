@@ -568,6 +568,10 @@ def languages_and_cards():
     assert lines.choose(tracks + [(4, 'S_TEXT/UTF8', 'eng', 'English', False)], preferred='spa') == 2
     assert lines.choose([(1, 'S_TEXT/UTF8', 'fra', 'Forced', True)]) is None
     assert lines.is_card_text('HOUR 53 OF THE HEIST') and not lines.is_card_text('We need to leave now.')
+    mixed = [(0., 1., ('hour', '53', 'of', 'heist'), False, 'HOUR 53 OF HEIST')] + [(float(k), k + 1., ('we', 'must', 'leave', 'now'), False, 'We must leave now.') for k in range(2, 6)]
+    assert not lines._mark_lines(mixed)[0].long and all(x.long for x in lines._mark_lines(mixed)[1:])
+    all_caps = [(float(k), k + 1., ('we', 'must', 'leave', 'now'), False, 'WE MUST LEAVE NOW') for k in range(5)]
+    assert all(x.long for x in lines._mark_lines(all_caps))
     for phrase in ('Previously on Cue', 'Précédemment dans Cue', 'Anteriormente en Cue', 'Bisher bei Cue'):
         assert lines.MARKER.search(phrase), phrase
 

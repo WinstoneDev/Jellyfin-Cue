@@ -280,10 +280,10 @@ def analyse(files, workers=4, clock=None, past=()):
         asked.append((row, marks, [c for c in role['recap'] if c[1] - c[0] >= CLIP],
                       cue['opening'], length))
         found = find_recap(*asked[-1])
-        k, away = len(out), lambda t: not any(a <= t < b for a, b in played_all)
+        k, away = len(out), lambda t: not any(a <= t < b for a, b in played_late)
         played.append(lines.scenes(said or [], row, old + [x or [] for _, _, x, _ in episodes[:k]]))
-        played_all = played[-1]
-        if found and played_all:                             # a scene played again is no proof of a recap, wherever it starts
+        played_late = [v for v in played[-1] if v[0] >= CARDS]
+        if found and played_late:                            # a scene played again is no proof of a recap, unless it opens the episode
             r, s, c, *rest = asked[-1]
             if not find_recap([v for v in r if away(v[0].start)], s, [v for v in c if away(v[0])], *rest):
                 found = None

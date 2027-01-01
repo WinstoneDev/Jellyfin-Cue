@@ -49,17 +49,28 @@ def words(text):
     return tuple(re.findall(r"[^\W_]+", text.lower().replace("'", '').replace('’', '')))
 
 
+def _mark_lines(items):
+    """Build Line tuples, dropping ALL-CAPS lines only when they are a minority of the track."""
+    raw_long = [len(w) >= 4 for *_, w, _, _ in items]
+    caps_flags = [is_card_text(raw) for *_, raw in items]
+    n_long = sum(raw_long)
+    drop_caps = n_long > 0 and 2 * sum(c for c, lg in zip(caps_flags, raw_long) if lg) < n_long
+    out = []
+    for a, b, w, is_mark, raw in items:
+        is_cap = is_card_text(raw) if drop_caps else False
+        out.append(Line(a, b, w, len(w) >= 4 and not is_cap, is_mark))
+    return sorted(out, key=lambda x: x.start)
+
+
 def read_text(path):
-    out, seconds = [], lambda h, m, s, ms: int(h) * 3600 + int(m) * 60 + int(s) + int(ms) / 1000
+    items, seconds = [], lambda h, m, s, ms: int(h) * 3600 + int(m) * 60 + int(s) + int(ms) / 1000
     stamp = r'(\d+):(\d+):(\d+)[,.](\d+)'
     for part in re.split(r'\n\s*\n', path.read_text('utf8', 'ignore').replace('\r', '')):
         m = re.search(stamp + ' --> ' + stamp + r'[^\n]*\n(.*)', part, re.S)
         if m and not EFFECT.search(m[9]):
             raw = m[9]
-            w = words(raw)
-            out.append(Line(seconds(*m.groups()[:4]), seconds(*m.groups()[4:8]), w,
-                            len(w) >= 4 and not is_card_text(raw), bool(MARKER.search(raw))))
-    return sorted(out, key=lambda x: x.start)
+            items.append((seconds(*m.groups()[:4]), seconds(*m.groups()[4:8]), words(raw), bool(MARKER.search(raw)), raw))
+    return _mark_lines(items)
 
 
 def unpack_picture(code, width, height):
@@ -151,16 +162,14 @@ def through_index(video):
         raise ValueError('subtitles missing from the index')
     if 'PGS' in codec:
         return read_pictures(b''.join(framed(int(t * 90000), data) for t, _, data in blocks))
-    out = []
+    items = []
     for t, length, data in blocks:
         text = data.decode('utf8', 'ignore')
         if 'ASS' in codec or 'SSA' in codec:
             text = text.split(',', 8)[-1].replace('\\N', '\n').replace('\\n', '\n')
         if not EFFECT.search(text):
-            w = words(text)
-            out.append(Line(t, t + (length or 3), w,
-                            len(w) >= 4 and not is_card_text(text), bool(MARKER.search(text))))
-    return sorted(out, key=lambda x: x.start)
+            items.append((t, t + (length or 3), words(text), bool(MARKER.search(text)), text))
+    return _mark_lines(items)
 
 
 def framed(at, data):

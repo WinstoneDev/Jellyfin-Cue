@@ -312,7 +312,7 @@ def closing(t, likeness, kinds, until):
 
 
 def ground_like(x, y, max_shift=12):
-    """Best correlation matrix between normalized ground vectors, allowing vertical shifts of +/- max_shift rows."""
+    """Best cosine similarity between normalized ground vectors, allowing vertical shifts of +/- max_shift rows."""
     if not len(x) or not len(y):
         return np.zeros((len(x), len(y)), 'f4')
     rows, cols = H // 2, W // 2
@@ -324,11 +324,11 @@ def ground_like(x, y, max_shift=12):
     for dy in range(-max_shift, max_shift + 1, 2):
         if dy == 0:
             continue
-        if dy > 0:
-            sim = a[:, dy:, :].reshape(len(x), -1) @ b[:, :-dy, :].reshape(len(y), -1).T
-        else:
-            sim = a[:, :dy, :].reshape(len(x), -1) @ b[:, -dy:, :].reshape(len(y), -1).T
-        best = np.maximum(best, sim)
+        pa = (a[:, dy:, :] if dy > 0 else a[:, :dy, :]).reshape(len(x), -1)
+        pb = (b[:, :-dy, :] if dy > 0 else b[:, -dy:, :]).reshape(len(y), -1)
+        na = np.maximum(np.linalg.norm(pa, axis=1, keepdims=True), 1e-6)
+        nb = np.maximum(np.linalg.norm(pb, axis=1, keepdims=True), 1e-6)
+        best = np.maximum(best, (pa / na) @ (pb / nb).T)
     return best
 
 
