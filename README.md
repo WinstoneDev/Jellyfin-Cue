@@ -68,7 +68,7 @@ That is 208 right out of 246 (85 %). The ends of intros were the weak point. The
 | End credits | 9 / 12, the others start 21 to 30 seconds late, never more than a second early |
 | Recaps | 1 / 6: one cut short, one missed (a voice sums up the story with new words), one invented (the last scene played again) |
 
-The late credits were then corrected, which gives 25 of 30. The recaps are still wrong.
+The late credits were then corrected, which gives 25 of 30. The recaps are still wrong. This season has almost none, and over its 13 episodes Cue invents **four**: three are the last scene of the episode before, played again, and one would skip 114 seconds of story, because on-screen texts in the subtitles look like known lines.
 
 > [!NOTE]
 > The 97 % is not a promise for your library: these episodes helped to correct the engine. Over the four series met with frozen rules, 235 of 296 end points were right (79 %). Except for *Chernobyl* and *Money Heist*, the viewer saw the proposal of the engine before judging.
@@ -154,7 +154,7 @@ python engine.py <season folder> [files at a time] [hardware decoder]
 - [x] Hardware decoding for the whole picture stage (VAAPI)
 - [x] Test on two unseen series, comparison with Intro Skipper
 - [x] Blind tests on two more series
-- [ ] Recaps told by a voice, and scenes played again at the start of an episode
+- [ ] Recaps told by a voice, scenes played again at the start of an episode, on-screen texts taken for lines
 - [ ] Confirm the corrected rules on more unseen series
 - [ ] Jellyfin plugin, with skip buttons, which follows the hardware acceleration chosen in Jellyfin and runs when nobody is watching
 - [ ] Version 1.0
