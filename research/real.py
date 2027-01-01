@@ -5,6 +5,7 @@ Chapters named OP, ED or Recap, when present, serve as a reference made by someo
 """
 import itertools
 import json
+import re
 import subprocess
 import sys
 import time
@@ -18,6 +19,59 @@ import numpy as np
 CACHE = ex.CACHE / 'real'
 CENTRE = (core.WINDOW / 2 - core.LAG * core.HOP / 2) / core.RATE
 VIDEO = {'.mkv', '.mp4', '.avi', '.m4v'}
+
+CHAPTER_ROLES = {
+    'recap': re.compile(r'\b(recap|previously|r[eé]sum[eé]|resumen)\b', re.I),
+    'opening': re.compile(r'\b(op|opening|intro|g[eé]n[eé]rique(?:\s+de\s+d[eé]but)?|t[ií]tulos|vorspann)\b', re.I),
+    'credits': re.compile(r'\b(ed|ending|credits|outro|g[eé]n[eé]rique\s+de\s+fin|cr[eé]ditos|abspann)\b', re.I),
+}
+
+
+def chapters(path):
+    """Chapter list (title, start, end) from ffprobe, or empty list."""
+    info = subprocess.run(['ffprobe', '-v', 'error', '-show_chapters', '-of', 'json', str(path)],
+                          capture_output=True, check=True).stdout
+    return [(c.get('tags', {}).get('title', ''), float(c['start_time']), float(c['end_time']))
+            for c in json.loads(info).get('chapters', [])]
+
+
+def is_periodic(chaps):
+    """True if chapters look auto-generated at a fixed spacing (e.g. every 5 or 10 minutes)."""
+    if len(chaps) < 4:
+        return False
+    lengths = np.array([b - a for _, a, b in chaps[:-1] if b - a > 30], float)
+    return len(lengths) >= 3 and float(lengths.std() / max(lengths.mean(), 1.)) < .05
+
+
+def named_chapters(chaps):
+    """Map of role -> (start, end) from non-periodic named chapters."""
+    if not chaps or is_periodic(chaps):
+        return {}
+    out = {}
+    for title, a, b in chaps:
+        for role, pattern in CHAPTER_ROLES.items():
+            if role not in out and b - a >= 5 and pattern.search(title or ''):
+                out[role] = (float(a), float(b))
+    return out
+
+
+def sync_blocks(found, count):
+    """Synchronized opening-like block lags using core.align() across all pairs."""
+    edges, lags = [], []
+    best = {}
+    for q in range(count):
+        for _, a, b, ref, lag in found[q]:
+            if b - a >= 100 and a < 9000 and ref != q:
+                pair = (min(q, ref), max(q, ref))
+                signed = lag if q < ref else -lag
+                if pair not in best or b - a > best[pair][0]:
+                    best[pair] = (b - a, signed)
+    for pair, (_, lag) in sorted(best.items()):
+        edges.append(pair)
+        lags.append(lag)
+    if len(edges) < 3:
+        return np.zeros(count), [], list(range(count))
+    return core.align(count, edges, lags)
 
 
 def load(path):

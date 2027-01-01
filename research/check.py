@@ -559,7 +559,70 @@ def expected_dark():
     assert engine.expected(found, [(1., 95.), (1., 80.), (1., 102.), (1., 70.), (1., 60.)], [[]] * 5, openings, [[]] * 5) == []
 
 
+def languages_and_cards():
+    """Subtitles choose non-English tracks, ignore forced ones, detect multilingual markers, and skip ALL-CAPS cards."""
+    tracks = [(1, 'S_TEXT/UTF8', 'fra', 'French', True), (2, 'S_TEXT/UTF8', 'spa', 'Spanish', False),
+              (3, 'S_HDMV/PGS', 'eng', 'English', False)]
+    assert lines.choose(tracks) == 2
+    assert lines.choose(tracks + [(4, 'S_TEXT/UTF8', 'eng', 'English', False)]) == 4
+    assert lines.choose(tracks + [(4, 'S_TEXT/UTF8', 'eng', 'English', False)], preferred='spa') == 2
+    assert lines.choose([(1, 'S_TEXT/UTF8', 'fra', 'Forced', True)]) is None
+    assert lines.is_card_text('HOUR 53 OF THE HEIST') and not lines.is_card_text('We need to leave now.')
+    for phrase in ('Previously on Cue', 'Précédemment dans Cue', 'Anteriormente en Cue', 'Bisher bei Cue'):
+        assert lines.MARKER.search(phrase), phrase
+
+
+def ground_shift():
+    """A shared ground shifted vertically still correlates above SAME, while noise does not."""
+    rng = np.random.default_rng(11)
+    smooth = lambda x: sum(np.roll(x, (a, b), (0, 1)) for a in (0, 1) for b in (0, 1)) / 4
+    base = 60 + 10 * smooth(rng.normal(size=(picture.H, picture.W)))
+    shifted = np.roll(base, 12, 0)                           # 6 half-resolution rows down
+    other = 60 + 10 * smooth(rng.normal(size=(picture.H, picture.W)))
+    g = picture.ground(np.uint8(np.clip([base, shifted, other], 0, 255)))
+    assert g[0] @ g[1] < picture.SAME
+    assert picture.ground_like(g[:1], g[1:2])[0, 0] > picture.SAME
+    assert picture.ground_like(g[:1], g[2:3])[0, 0] < picture.NEAR
+
+
+def chapters_and_sync():
+    """Periodic auto-chapters are ignored, multilingual named chapters are read, and sync_blocks uses core.align()."""
+    periodic = [(f'Chapter {k}', 300. * k, 300. * (k + 1)) for k in range(6)]
+    assert real.is_periodic(periodic) and real.named_chapters(periodic) == {}
+    mixed = [('Recap', 0., 60.), ('Cold Open', 60., 180.), ('Intro', 180., 240.), ('Act I', 240., 2400.), ('Credits', 2400., 2500.)]
+    assert not real.is_periodic(mixed)
+    assert real.named_chapters(mixed) == {'recap': (0., 60.), 'opening': (180., 240.), 'credits': (2400., 2500.)}
+    # Synchronize 4 episodes with true onsets [100, 150, 120, 180] frames and one bad edge
+    onsets = [100, 150, 120, 180]
+    found = [[] for _ in range(4)]
+    for i in range(4):
+        for j in range(4):
+            if i != j:
+                lag = onsets[j] - onsets[i] + (50 if (i, j) == (0, 3) else 0)
+                found[i].append((0, 100, 400, j, lag))
+    fit, kept, comp = real.sync_blocks(found, 4)
+    assert len(set(comp)) == 1 and np.allclose(fit - fit.mean(), np.array(onsets) - np.mean(onsets))
+
+
+def black_lead():
+    """Long black pauses (>3 s) before the first credits card are not swallowed into credits."""
+    story, card, black = picture.STORY, picture.CARD, picture.BLACK
+    saved = picture.load, picture.grab, picture.kind
+    plan = [(story, 20), (black, 12), (card, 30)]
+    true = np.repeat([k for k, _ in plan], [round(10 * d) for _, d in plan])
+    t = np.arange(len(true)) / 10
+    keys = np.array([0, 100, 200, 320, 420, 520, 610])
+    picture.load = lambda path: (t[keys], true[keys], len(t) / 10)
+    picture.grab = lambda path, a, s, skip='none': (t[(t >= a - 1e-6) & (t <= a + s)], true[(t >= a - 1e-6) & (t <= a + s)])
+    picture.kind = lambda x: x
+    try:
+        cue, _ = picture.credits(None)
+    finally:
+        picture.load, picture.grab, picture.kind = saved
+    assert cue is not None and cue[0] >= 31.5, cue
+
+
 for test in (segmentation, markov, storage, silence, cycles, alignment, roles, labelling, merging, decision, geometry, bounds, cards, scenes, whole, fusion, grounds, replayed, edges, overlaid, scene_again, rolling, dedication, still_title, season_dark, lone_cards, doubtful, proof_of_credits, one_scene, shared_end,
-             expected_dark):
+             expected_dark, languages_and_cards, ground_shift, chapters_and_sync, black_lead):
     test()
     print('ok', test.__name__)

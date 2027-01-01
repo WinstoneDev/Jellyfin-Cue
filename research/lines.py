@@ -23,7 +23,22 @@ LEAD = 15                                                    # seconds between t
 GAIN, LOSS = math.log(RECAP / STORY), math.log((1 - RECAP) / (1 - STORY))
 SPOKEN = math.log(.3 / .0003)                                # weight of an announcement: common in a recap, rare in story
 EFFECT = re.compile(r'\\(pos|move|k[of]?\d|p\d|an7|clip)|Kara Effector')      # drawn signs and karaoke, not speech
-MARKER = re.compile(r'\b(previously|last time|last week) (on|in)\b|\bpreviously\b\W*$', re.I)
+MARKER = re.compile(
+    r'\b(previously|last time|last week)\s+(on|in)\b|\bpreviously\b\W*$'
+    r'|\b(pr[eé]c[eé]demment|dans l\'[eé]pisode pr[eé]c[eé]dent|r[eé]sum[eé] des [eé]pisodes pr[eé]c[eé]dents)\b'
+    r'|\b(anteriormente|en cap[ií]tulos anteriores|en el episodio anterior)\b'
+    r'|\b(bisher bei|was bisher geschah|zuvor bei)\b'
+    r'|\b(riassunto delle puntate precedenti|negli episodi precedenti)\b'
+    r'|\b(anteriormente em|no epis[oó]dio anterior)\b',
+    re.I,
+)
+
+
+def is_card_text(text):
+    """True for translated on-screen cards or timestamps written entirely in capitals."""
+    plain = re.sub(r'<[^>]+>|\{[^}]*\}|\[[^\]]*\]|\([^)]*\)', ' ', text).strip()
+    letters = [c for c in plain if c.isalpha()]
+    return len(letters) >= 4 and all(c.isupper() for c in letters)
 
 
 def words(text):
@@ -40,8 +55,10 @@ def read_text(path):
     for part in re.split(r'\n\s*\n', path.read_text('utf8', 'ignore').replace('\r', '')):
         m = re.search(stamp + ' --> ' + stamp + r'[^\n]*\n(.*)', part, re.S)
         if m and not EFFECT.search(m[9]):
-            w = words(m[9])
-            out.append(Line(seconds(*m.groups()[:4]), seconds(*m.groups()[4:8]), w, len(w) >= 4, bool(MARKER.search(m[9]))))
+            raw = m[9]
+            w = words(raw)
+            out.append(Line(seconds(*m.groups()[:4]), seconds(*m.groups()[4:8]), w,
+                            len(w) >= 4 and not is_card_text(raw), bool(MARKER.search(raw))))
     return sorted(out, key=lambda x: x.start)
 
 
@@ -141,7 +158,8 @@ def through_index(video):
             text = text.split(',', 8)[-1].replace('\\N', '\n').replace('\\n', '\n')
         if not EFFECT.search(text):
             w = words(text)
-            out.append(Line(t, t + (length or 3), w, len(w) >= 4, bool(MARKER.search(text))))
+            out.append(Line(t, t + (length or 3), w,
+                            len(w) >= 4 and not is_card_text(text), bool(MARKER.search(text))))
     return sorted(out, key=lambda x: x.start)
 
 
@@ -155,10 +173,20 @@ def framed(at, data):
     return out
 
 
-def choose(tracks):
-    """First full English track, text before pictures. tracks: (key, codec, language, title, forced)."""
-    good = [t for t in tracks if t[2] == 'eng' and not t[4] and 'orced' not in t[3]]
-    return min(good, key=lambda t: 'PGS' in t[1].upper() or 'VOBSUB' in t[1].upper(), default=(None,))[0]
+def choose(tracks, preferred=None):
+    """Best full subtitle track: text before pictures, preferred language, then English, then any.
+
+    tracks: (key, codec, language, title, forced).
+    """
+    good = [t for t in tracks if not t[4] and 'orced' not in (t[3] or '')]
+    if not good:
+        return None
+    def rank(t):
+        lang = (t[2] or '').lower()
+        is_pic = 'PGS' in (t[1] or '').upper() or 'VOBSUB' in (t[1] or '').upper()
+        lang_rank = 0 if preferred and lang == preferred.lower() else 1 if lang == 'eng' else 2
+        return (is_pic, lang_rank)
+    return min(good, key=rank)[0]
 
 
 def grams(key):
