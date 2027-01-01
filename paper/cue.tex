@@ -1,8 +1,8 @@
-\documentclass[11pt,a4paper]{article}
+\documentclass[10pt,a4paper]{article}
 \usepackage[T1]{fontenc}
 \usepackage[utf8]{inputenc}
 \usepackage{lmodern,microtype}
-\usepackage[margin=27mm]{geometry}
+\usepackage[margin=19mm]{geometry}
 \usepackage{amsmath,amssymb,amsthm,booktabs,array,enumitem,xcolor,caption}
 \usepackage{pgfplots}
 \pgfplotsset{compat=1.18}
@@ -151,7 +151,9 @@ Let $X,Y$ be independent centred Gaussian vectors in $\mathbb R^N$ with the same
 \end{equation}
 \end{theorem}
 \begin{proof}
-By Theorem~\ref{thm:flip}, $\E[\sgn X_i\sgn X_j]=1-\frac2\pi\arccos r_{ij}=\kappa_{ij}$. By independence of $X$ and $Y$, $\E[\sgn X_i\sgn Y_i\sgn X_j\sgn Y_j]=\kappa_{ij}^2$, and $\E[\sgn X_i\sgn Y_i]=0$. Sum over $i,j$.
+By Theorem~\ref{thm:flip}, $\E[\sgn X_i\sgn X_j]=1-\frac2\pi\arccos r_{ij}=\kappa_{ij}$. By independence of $X$ and $Y$, $\E[\sgn X_i\sgn Y_i]=0$ and
+\[\E[\sgn X_i\sgn Y_i\sgn X_j\sgn Y_j]=\kappa_{ij}^2.\]
+Sum over $i,j$.
 \end{proof}
 \begin{corollary}\label{cor:white}
 If the energies $E_{t,k}$ are independent and identically distributed Gaussian variables and $\ell=1$, then, ignoring the edges of the array, $N_{\rm eff}/N=\bigl(1+\tfrac49+4(\tfrac2\pi\arcsin\tfrac14)^2\bigr)^{-1}=.646$.
@@ -871,7 +873,7 @@ Video windows & join gaps up to $k/c$ & Thm.~\ref{thm:merge} & \texttt{merge\_wi
 \end{tabular}
 \end{table}
 
-\noindent The complete engine runs as follows. \texttt{engine.py} does not yet store the prints of step 1, nor carry out the synchronization of step 4, the merging of step 5, or step 7. Of step 8 it gives only the interval, the source of the credits, and the margin and witnesses of a recap.
+\noindent The complete engine runs as follows. \texttt{engine.py} does not yet store the prints of step 1, nor carry out the synchronization of step 4, the merging of step 5, or step 7 (though \texttt{real.sync\_blocks} and \texttt{picture.grab\_merged} provide tested helpers). It also includes six non-learned cleanups added after the blind tests: \texttt{lines.choose} accepts non-English tracks with multilingual \texttt{MARKER} patterns; \texttt{lines.\_mark\_lines} filters all-caps translated cards only when they are a minority of the episode; \texttt{picture.ground\_like} tolerates vertical shifts of $\pm 12$ half-resolution rows with renormalized cosine similarity; \texttt{picture.credits} caps backtracking over dark frames before the first card at 3~s; \texttt{engine.announced} no longer clamps recap starts blindly back to the episode start when no card is seen; and \texttt{real.named\_chapters} ignores periodic auto-chapters and supplies fallback openings and recap announcements. Of step 8 it gives only the interval, the source of the credits, and the margin and witnesses of a recap.
 \begin{enumerate}
 \item For each new or changed file, read once: decode audio to fingerprints, extract subtitles and, in a later version, read the chapters. Take the audio track in the same language for the whole season, the original one if possible. Store signs, weakest bits, the second phase of the first ten minutes, and subtitles.
 \item Build the index of the season from the stored signs. At the first phase let both episodes of a pair vote, and segment each selected alignment once. Compare the second phase of each episode with earlier episodes only.
