@@ -181,7 +181,7 @@ Reports of wrong timings are the most useful help today. [Open an issue](https:/
 
 ## License
 
-Cue is free software under the [GNU General Public License v3.0](LICENSE). You may use, change and share it; if you distribute a changed version, it must stay under the same license.
+Copyright (C) 2026 WinstoneDev. Cue is free software under the [GNU General Public License v3.0](LICENSE). You may use, change and share it; if you distribute a changed version, it must stay under the same license.
 
 ---
 
