@@ -58,8 +58,10 @@ One viewer, who did not write the rules, checked every start and end by eye and 
 
 That is 208 right out of 246 (85 %). The ends of intros were the weak point. They were then corrected, and the engine now agrees with the viewer on 630 of 648 end points (97 %) over 119 episodes of *Mr. Robot*, *Dexter*, *Dark* and *Andor*.
 
+**Then a blind test.** The rules were frozen again, and the viewer marked the 5 episodes of *Chernobyl* before seeing anything from the engine. Only **5 of 20** end points were right: all five titles were missed, and a dedication was taken for the end credits. Both causes were found and corrected, and the same test now gives 16 of 20, which no longer counts as a test on a new series.
+
 > [!NOTE]
-> The 97 % is not a promise for your library: these episodes helped to correct the engine. The 85 % is the only figure measured on unseen series. The viewer also saw the proposal of the engine before judging.
+> The 97 % is not a promise for your library: these episodes helped to correct the engine. Over the three series met with frozen rules, 213 of 266 end points were right (80 %). Except for *Chernobyl*, the viewer saw the proposal of the engine before judging.
 
 ### Compared with Intro Skipper
 
@@ -97,7 +99,7 @@ Four files at a time, nothing stored before, videos on hard disks.
 | Dark, season 1 (4K) | 10 | 8.3 | 16 min 08 s | **8 min 20 s** |
 | Andor, season 1 (4K) | 12 | 9.1 | 14 min 08 s | **6 min 00 s** |
 
-Mr. Robot takes longer because it has no opening: the title has to be searched in the picture.
+Mr. Robot takes longer because it has no opening: the title has to be searched in the picture. *Chernobyl* (5 episodes in 4K, 5.4 hours) takes 10 min 33 s with the chip, because its title needs a closer search.
 
 </details>
 
@@ -141,7 +143,8 @@ python engine.py <season folder> [files at a time] [hardware decoder]
 - [x] Page to review each cut by eye and ear
 - [x] Hardware decoding for the whole picture stage (VAAPI)
 - [x] Test on two unseen series, comparison with Intro Skipper
-- [ ] Confirm the corrected rules on another unseen series
+- [x] Blind test on a third series
+- [ ] Confirm the corrected rules on more unseen series
 - [ ] Jellyfin plugin, with skip buttons, which follows the hardware acceleration chosen in Jellyfin and runs when nobody is watching
 - [ ] Version 1.0
 - [ ] Optional local assistant that reviews doubtful results

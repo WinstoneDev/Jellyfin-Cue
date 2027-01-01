@@ -324,6 +324,10 @@ def analyse(files, workers=4, clock=None, past=()):
         alone = [k for k, e in enumerate(out) if not e['opening'] and not e['recap']] if len(shown) > 1 else []
         for k, found in zip(alone, pool.map(lambda k: picture.titles(files[k], shown, spoken[k]), alone)):
             out[k]['opening'] = found
+    begin = overlay.first_cards(files, [e['credits'] and e['credits'][0] for e in out], workers)
+    for e, t in zip(out, begin):
+        if e['credits']:
+            e['credits'] = (t, *e['credits'][1:])
     if few:
         overlaid(files, out, workers)
     if clock is not None:

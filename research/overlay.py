@@ -2,6 +2,8 @@
 
 Only the outlines are compared, without their sign, so that light ink on dark and dark ink on light look the same.
 """
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 import picture
 
@@ -12,6 +14,7 @@ SEEN = .25                                                   # drawing common to
 PAIRS, OFTEN = 6, .02                                        # pairs kept for two episodes, share of pictures of a mere set
 THIN = .5                                                    # seconds between two pictures kept
 APART = 10                                                   # seconds between two different pictures
+FIRST_CARDS, LATE, SMALL = 30, 3, 100                        # seconds read after the start of the credits, move worth it, cells
 EVEN, LEARN = 48, 4                                         # pictures skipped to see every title that stays, episodes read so
 STEP, AROUND = 6, 15                                         # pictures skipped, longest half title
 ROWS = (picture.H - 4) // 2                                  # rows of cells in a picture
@@ -154,6 +157,47 @@ def coloured(files, at, least=3):
         if len(z) >= least and np.count_nonzero(shape) >= AREA and (best is None or np.count_nonzero(shape) > np.count_nonzero(best[0])):
             best = shape, plane
     return best
+
+
+def first_cards(files, starts, workers):
+    """Start of the credits of each episode, moved after what it shows before the card that opens them in most of the season.
+
+    That is its own: a dedication. The dark between the two is left to the credits. The start only moves forward, so
+    nothing more is skipped. Where the first card changes with the episode, nothing moves."""
+    def one(v):
+        path, start = v
+        if start is None:
+            return None
+        t, frames = picture.grab(path, start, FIRST_CARDS)
+        t, frames = t[::STEP], frames[::STEP]
+        kinds = picture.kind(frames)
+        card = np.r_[False, kinds == picture.CARD, False]
+        a, b = (np.flatnonzero(np.diff(card)).reshape(-1, 2).tolist() or [(0, 0)])[0]
+        z = outlines(frames)
+        return t, z, drawing(z[a:b], AGREE) if b - a > 1 else None, kinds
+
+    with ThreadPoolExecutor(workers) as pool:
+        seen = list(pool.map(one, zip(files, starts)))
+    read = [k for k, v in enumerate(seen) if v]
+    best = {}
+    for k in read:
+        shape = seen[k][2]
+        if shape is not None and np.count_nonzero(shape) >= SMALL:
+            on = {j: in_place(shape, seen[j][1]) >= HIT for j in read}
+            at = {j: int(np.argmax(v)) for j, v in on.items() if v.any()}
+            best = max(best, at, key=len)
+    if len(best) < 3 or 2 * len(best) <= len(read):
+        return starts
+    out = list(starts)
+    for k, a in best.items():
+        t, *_, kinds = seen[k]
+        while a and kinds[a - 1] != picture.BLACK:           # the card itself, coming out of the dark
+            a -= 1
+        while a and kinds[a - 1] == picture.BLACK:
+            a -= 1
+        if a and t[a] - starts[k] > LATE:
+            out[k] = float(t[a])
+    return out
 
 
 def scan(path, shapes, start, stop):

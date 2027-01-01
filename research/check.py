@@ -454,6 +454,36 @@ def rolling():
     assert (overlay.likeness(shape.ravel(), other) < overlay.SEEN).all()
 
 
+def dedication():
+    """A card of one episode alone, before the card that opens the credits of the season, is left out of the credits."""
+    rng = np.random.default_rng(7)
+    def card(y):
+        x = np.zeros((180, 320), 'u1')
+        x[y:y + 40, 60:260][np.kron(rng.random((10, 50)) < .5, np.ones((4, 4), bool))] = 200
+        return x
+    first, own, black = card(70), card(20), np.zeros((180, 320), 'u1')
+    show = lambda *parts: np.concatenate([np.repeat(x[None], 24 * n, 0) for x, n in parts])
+    films = [show((first, 5), (black, 25))] * 3 + [show((black, 6), (first, 5), (black, 19)), show((own, 8), (black, 2), (first, 5), (black, 15))]
+    grab, picture.grab = picture.grab, lambda k, start, seconds: (start + np.arange(24 * 30) / 24, films[k])
+    try:
+        assert overlay.first_cards(range(5), [100.] * 5, 2) == [100.] * 4 + [108.]
+        assert overlay.first_cards([0, 4], [100.] * 2, 2) == [100.] * 2
+    finally:
+        picture.grab = grab
+
+
+def still_title():
+    """One picture in EVEN meets every title that stays longer."""
+    follow = picture.follow
+    picture.follow = lambda path, start, seconds, planes, step: ((start + k / 24, np.full((1, 180, 320), k % 200, 'u1'))
+                                                                for k in range(0, int(24 * seconds), step))
+    try:
+        t, z = overlay.regular('', 10, 30)
+        assert np.diff(np.r_[10, t, 30]).max() <= overlay.EVEN / 24 and len(z) == len(t)
+    finally:
+        picture.follow = follow
+
+
 def season_dark():
     """The recap left open is searched further only if a dark closes the others, and no scene is played again in it."""
     found = [(1., 50.)] * 5
@@ -512,7 +542,7 @@ def expected_dark():
     assert engine.expected(found, [(1., 95.), (1., 80.), (1., 102.), (1., 70.), (1., 60.)], [[]] * 5, openings, [[]] * 5) == []
 
 
-for test in (segmentation, markov, storage, silence, cycles, alignment, roles, labelling, merging, decision, geometry, bounds, cards, scenes, whole, fusion, grounds, replayed, edges, overlaid, scene_again, rolling, season_dark, lone_cards, doubtful, proof_of_credits, one_scene, shared_end,
+for test in (segmentation, markov, storage, silence, cycles, alignment, roles, labelling, merging, decision, geometry, bounds, cards, scenes, whole, fusion, grounds, replayed, edges, overlaid, scene_again, rolling, dedication, still_title, season_dark, lone_cards, doubtful, proof_of_credits, one_scene, shared_end,
              expected_dark):
     test()
     print('ok', test.__name__)
