@@ -63,6 +63,23 @@ def useful(table, name, allowed=OUTSIDE):
     return good, sum(r['present'] == 'yes' for r in table), false, lost
 
 
+def cost(row, name):
+    """Seconds of story inside the proposal, then seconds of the true segment left to watch.
+
+    What follows the end of the credits is not counted: the file may end on a logo or on black. A side that nobody
+    judged is taken from the proposal."""
+    a, b = span(row, name + '_')
+    if row['present'] == 'no':
+        return (0., 0.) if a is None else (b - a, 0.)
+    first, last = span(row)
+    if a is None:
+        return 0., max(0., last - first) if None not in (first, last) else 0.
+    first, last = a if first is None else first, b if last is None else last
+    inside = max(0., min(b, last) - max(a, first))
+    after = 0. if row['role'] == 'credits' else max(0., b - max(last, a))
+    return max(0., min(b, first) - a) + after, max(0., last - first) - inside
+
+
 def without_pause(table):
     """The same answers, with the passage between a recap and an opening that follows closely counted for neither."""
     at = {(r['series'], r['episode'], r['role']): r for r in table}
@@ -89,6 +106,16 @@ if __name__ == '__main__':
             for role in ROLES:
                 n = edges([r for r in everything if r['series'] == s and r['role'] == role], name)
                 print(f'  {s:12s}{role:8s} {n[0]}/{n[1]}  {n[2]}/{n[3]}  {n[4]} {n[5]} /{n[6]}  {n[7]} {n[8]} /{n[9]}')
+    for name, series in (('frozen', (*NEW, *BLIND)), ('final', ('Mr Robot', 'Dexter', *NEW, *BLIND))):
+        print(name, '| seconds of story skipped: recaps, openings, credits, all, worst episode | seconds left to watch')
+        for s in series:
+            here = [(r, *cost(r, name)) for r in everything if r['series'] == s]
+            episode = {}
+            for r, lost, _ in here:
+                episode[r['episode']] = episode.get(r['episode'], 0) + lost
+            worst = max(episode, key=episode.get)
+            print(f'  {s:12s}', *(f'{sum(lost for r, lost, _ in here if r["role"] == role):6.1f}' for role in ROLES),
+                  f'{sum(episode.values()):6.1f}  {episode[worst]:.1f} ({worst})  | {sum(left for *_, left in here):.1f}')
     skipper = 'skipper_default', 'skipper_recaps', 'skipper_no_chapters'
     for title, part, names in (('new series, pause left out', [r for r in without_pause(table) if r['series'] in NEW], ('frozen', *skipper)),
                                ('all, pause left out', [r for r in without_pause(table) if compared(r)], ('final', *skipper)),
