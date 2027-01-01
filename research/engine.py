@@ -188,16 +188,9 @@ def announced(files, out, again, workers):
     for k, e in enumerate(out):
         if at[k] is not None:                                 # the card may come before the first known line
             e['recap'] = again(k, at[k]) or e['recap']
-        if e['recap'] and e['recap'][0] < CARDS:              # nothing is shown before it but a dedication, then dark
-            card = min(e['recap'][0], at[k] or CARDS)
+        if e['recap'] and at[k] is not None and e['recap'][0] < CARDS:
+            card = min(e['recap'][0], at[k])
             e['recap'] = (min(e['recap'][0], max([a for a in starts[k][2] if a <= card], default=starts[k][2][0])), *e['recap'][1:])
-    first = [k for k, e in enumerate(out) if e['recap'] and e['recap'][0] <= starts[k][2][-1]]
-    with_recap = sum(e['recap'] is not None for e in out)
-    if len(first) >= 3 and 4 * len(first) >= 3 * with_recap:  # what opens the other episodes opens this one
-        for k, e in enumerate(out):
-            after = e['recap'] and e['opening'] and e['opening'][0] < e['recap'][0]
-            if e['recap'] and k not in first and not after and e['recap'][0] < SOON:
-                e['recap'] = (starts[k][2][0], *e['recap'][1:])
 
 
 def overlaid(files, out, workers):
@@ -258,7 +251,11 @@ def analyse(files, workers=4, clock=None, past=()):
         t.append(time.perf_counter())
         for name, a, b in zip(('sound', 'picture', 'subtitles'), t, t[1:]):
             spent[name] += b - a
-        return heard, cards, said
+        try:
+            chaps = real.named_chapters(real.chapters(path))
+        except Exception:
+            chaps = {}
+        return heard, cards, said, chaps
 
     with ThreadPoolExecutor(workers) as pool:
         episodes = list(pool.map(one, files))
@@ -266,22 +263,25 @@ def analyse(files, workers=4, clock=None, past=()):
         old = [said or [] for said in pool.map(text, past)]
         spent['subtitles'] += time.perf_counter() - t
     start = time.perf_counter()
-    again = picture.repeated(files, [cards for _, cards, _ in episodes], workers)
+    again = picture.repeated(files, [cards for _, cards, _, _ in episodes], workers)
     spent['picture'] += time.perf_counter() - start
     start = time.perf_counter()
-    roles, _ = real.season([(m, half, []) for (m, half, *_), _, _ in episodes], ETA)
-    rows = lines.said_before([said or [] for _, _, said in episodes], old)
+    roles, _ = real.season([(m, half, []) for (m, half, *_), _, _, _ in episodes], ETA)
+    rows = lines.said_before([said or [] for _, _, said, _ in episodes], old)
     out, spoken, asked, played = [], [], [], []
-    for path, ((_, _, joint, shift, length, hush), cards, said), role, row, ground in zip(files, episodes, roles, rows, again):
+    for path, ((_, _, joint, shift, length, hush), cards, said, chaps), role, row, ground in zip(files, episodes, roles, rows, again):
         move = lambda t: t + shift * (t > joint / 10)
         role = {k: [(move(a), move(b)) for a, b in v] for k, v in role.items()}
         cue = real.cues(role, cards, length, ground)
         cue['opening'] = after_silence(cue['opening'], hush)
-        asked.append((row, [x.start for x in said or [] if x.marker], [c for c in role['recap'] if c[1] - c[0] >= CLIP],
+        marks = [x.start for x in said or [] if x.marker]
+        if 'recap' in chaps:
+            marks.append(chaps['recap'][0])
+        asked.append((row, marks, [c for c in role['recap'] if c[1] - c[0] >= CLIP],
                       cue['opening'], length))
         found = find_recap(*asked[-1])
         k, away = len(out), lambda t: not any(a <= t < b for a, b in played_late)
-        played.append(lines.scenes(said or [], row, old + [x or [] for _, _, x in episodes[:k]]))
+        played.append(lines.scenes(said or [], row, old + [x or [] for _, _, x, _ in episodes[:k]]))
         played_late = [v for v in played[-1] if v[0] >= CARDS]
         if found and played_late:                            # a scene played again is no proof of a recap, unless it opens the episode
             r, s, c, *rest = asked[-1]
@@ -333,6 +333,9 @@ def analyse(files, workers=4, clock=None, past=()):
             e['credits'] = (t, *e['credits'][1:])
     if few:
         overlaid(files, out, workers)
+    for e, (*_, chaps) in zip(out, episodes):
+        if not e['opening'] and 'opening' in chaps:
+            e['opening'], e['chapter'] = chaps['opening'], True
     if clock is not None:
         clock['edges'] = time.perf_counter() - start
     return out

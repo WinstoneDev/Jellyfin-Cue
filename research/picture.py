@@ -142,7 +142,7 @@ def credits(path):
     if run is None:
         return None, decoded
     a, b = run
-    while a and kinds[a - 1] == BLACK:
+    while a and kinds[a - 1] == BLACK and t[run[0]] - t[a - 1] <= 3.:
         a -= 1
     first = t[a]
     if a:                                                    # the change is between two known pictures
@@ -311,6 +311,27 @@ def closing(t, likeness, kinds, until):
     return a
 
 
+def ground_like(x, y, max_shift=12):
+    """Best cosine similarity between normalized ground vectors, allowing vertical shifts of +/- max_shift rows."""
+    if not len(x) or not len(y):
+        return np.zeros((len(x), len(y)), 'f4')
+    rows, cols = H // 2, W // 2
+    best = x @ y.T
+    if max_shift <= 0:
+        return best
+    a = x.reshape(len(x), rows, cols)
+    b = y.reshape(len(y), rows, cols)
+    for dy in range(-max_shift, max_shift + 1, 2):
+        if dy == 0:
+            continue
+        pa = (a[:, dy:, :] if dy > 0 else a[:, :dy, :]).reshape(len(x), -1)
+        pb = (b[:, :-dy, :] if dy > 0 else b[:, -dy:, :]).reshape(len(y), -1)
+        na = np.maximum(np.linalg.norm(pa, axis=1, keepdims=True), 1e-6)
+        nb = np.maximum(np.linalg.norm(pb, axis=1, keepdims=True), 1e-6)
+        best = np.maximum(best, (pa / na) @ (pb / nb).T)
+    return best
+
+
 def repeated(files, spans, workers=4):
     """Credits written on a ground that comes back at the end of every episode, which no black card announces.
 
@@ -325,7 +346,7 @@ def repeated(files, spans, workers=4):
 
     def one(q):
         t, x, kinds, length = seen[q]
-        others = [np.sort((x @ y.T), 1)[:, -1] for k, (_, y, *_) in enumerate(seen) if k != q and len(y)]
+        others = [np.sort(ground_like(x, y), 1)[:, -1] for k, (_, y, *_) in enumerate(seen) if k != q and len(y)]
         if not others or not len(t):
             return None
         likeness = np.sort(others, 0)[-min(2, len(others))]
@@ -341,7 +362,7 @@ def repeated(files, spans, workers=4):
         if a:                                                # every frame between the last scene and the first card
             at, frames = grab(files[q], t[a - 1], t[a] - t[a - 1] + .001)
             pages = np.concatenate([y[(z > size - 90)] for k, (z, y, _, size) in enumerate(seen) if k != q])
-            story = (kind(frames) == STORY) & ((ground(frames) @ pages.T).max(1) < NEAR)
+            story = (kind(frames) == STORY) & (ground_like(ground(frames), pages).max(1) < NEAR)
             edge = np.flatnonzero(np.diff(np.r_[False, story, False])).reshape(-1, 2)
             if len(edge) > 1 and edge[-1][1] < len(at) and at[edge[-1][1]] - at[edge[-1][0]] < 1:
                 edge = edge[:-1]                             # the ground coming out of the dark
@@ -423,6 +444,21 @@ def grab(path, start, seconds, skip='none', plane='gray'):
     n = min(len(times), len(frames))
     order = np.argsort(times[:n], kind='stable')              # key frames may leave the decoder out of order
     return times[order], frames[order]
+
+
+def grab_merged(path, windows, overhead=1.5, unit=0.1, skip='none', plane='gray'):
+    """Decode disjoint or near windows using core.merge_windows(), returning frames sliced per original window."""
+    if not windows:
+        return []
+    merged = core.merge_windows(windows, overhead, unit)
+    chunks = [grab(path, a, b - a, skip=skip, plane=plane) for a, b in merged]
+    out = []
+    for a, b in windows:
+        k = next(i for i, (ma, mb) in enumerate(merged) if ma <= a and b <= mb)
+        t, frames = chunks[k]
+        mask = (t >= a - 1e-6) & (t <= b + 1e-6)
+        out.append((t[mask], frames[mask]))
+    return out
 
 
 def follow(path, start, seconds, planes, step):
