@@ -340,6 +340,17 @@ def grounds():
     assert picture.closing(np.arange(10.) * 10, like, np.zeros(10, 'i1'), 10) == 6
     like[2] = 0
     assert picture.closing(np.arange(6.) * 10, like[:6], np.zeros(6, 'i1'), 6) is None
+    kinds = np.array([0, 0, 1, 2, 2, 2, 0, 0, 0, 1], 'i1')  # names on black, then a logo that fades in
+    like = np.array([0, 0, 0, 1, 1, 1, .4, 1, 1, 0.])
+    assert picture.closing(np.arange(10.) * 2, like, kinds, 10) == 2
+    like[5], like[6] = 0, .1                                 # the last card is of this episode only
+    assert picture.closing(np.arange(10.) * 2, like, kinds, 10) == 2
+    kinds[7:9], like[7:9] = (2, 0), .1                       # two blurred pictures with a card in between
+    assert picture.closing(np.arange(10.) * 2, like, kinds, 9) is None
+    assert picture.closing(np.arange(11.) * 2, np.r_[like, 1], np.r_[kinds, 0], 11) == 2
+    kinds[7:9], like[7:9] = 0, 1
+    like[3:6] = 0                                            # cards of this episode only are not proved by the season
+    assert picture.closing(np.arange(10.) * 2, like, kinds, 10) == 7
     c = real.cues(dict(block=[]), (2510, 2518), 2520, (2460., 2508.))
     assert c['credits'] == (2460, 2518)
 

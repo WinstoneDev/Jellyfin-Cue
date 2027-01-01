@@ -9,7 +9,7 @@ from pathlib import Path
 DATA = Path(__file__).parent.parent / 'paper' / 'data' / 'answers.csv'
 ROLES = 'recap', 'opening', 'credits'
 NEW = 'Dark', 'Andor'                                        # judged after the rules were frozen
-BLIND = 'Chernobyl'                                          # marked by the viewer before seeing any proposal
+BLIND = 'Chernobyl', 'Money Heist'                           # marked by the viewer before seeing any proposal
 COVER, OUTSIDE, SHORT = .8, 5, 15                            # share to cover, seconds allowed outside, shortest opening compared
 PAUSE = 12                                                   # longest passage between a recap and the opening that is no scene
 
@@ -82,13 +82,13 @@ def compared(r):
 
 if __name__ == '__main__':
     everything = rows()
-    table = [r for r in everything if r['series'] != BLIND]  # Intro Skipper was not run on the blind series
-    for name, series in (('frozen', NEW), ('final', ('Mr Robot', 'Dexter', *NEW)), ('frozen', (BLIND,)), ('final', (BLIND,))):
+    table = [r for r in everything if r['series'] not in BLIND]  # Intro Skipper was not run on the blind series
+    for name, series in (('frozen', NEW), ('final', ('Mr Robot', 'Dexter', *NEW)), ('frozen', BLIND), ('final', BLIND)):
         print(name, '| found, false, then start and end: within 1 s, within 3 s, judged')
         for s in series:
             for role in ROLES:
                 n = edges([r for r in everything if r['series'] == s and r['role'] == role], name)
-                print(f'  {s:10s}{role:8s} {n[0]}/{n[1]}  {n[2]}/{n[3]}  {n[4]} {n[5]} /{n[6]}  {n[7]} {n[8]} /{n[9]}')
+                print(f'  {s:12s}{role:8s} {n[0]}/{n[1]}  {n[2]}/{n[3]}  {n[4]} {n[5]} /{n[6]}  {n[7]} {n[8]} /{n[9]}')
     skipper = 'skipper_default', 'skipper_recaps', 'skipper_no_chapters'
     for title, part, names in (('new series, pause left out', [r for r in without_pause(table) if r['series'] in NEW], ('frozen', *skipper)),
                                ('all, pause left out', [r for r in without_pause(table) if compared(r)], ('final', *skipper)),

@@ -279,19 +279,28 @@ def closing(t, likeness, kinds, until):
         """Two shared pages close to each other: a title seen alone before a last scene is not enough."""
         return likeness[b] >= NEAR and ((likeness[:b + 1] >= NEAR) & (t[:b + 1] >= t[b] - PAGES)).sum() > 1
 
+    def names(b):
+        """Cards without story between them, two of them shared: the last ones may belong to this episode."""
+        c = b + 1
+        while c and kinds[c - 1] != STORY:
+            c -= 1
+        return kinds[b] == CARD and ((likeness[c:b + 1] >= SAME) & (kinds[c:b + 1] == CARD)).sum() > 1
+
     a = until
     while a:
         if kinds[a - 1] != STORY or likeness[a - 1] >= NEAR:
             a -= 1
             continue
-        far = [b for b in (a - 2, a - 3) if b >= 0 and t[min(a, len(t) - 1)] - t[b] <= PAGES and lands(b)]
+        alone = np.cumsum(((kinds[:a] == STORY) & (likeness[:a] < NEAR))[::-1])[::-1]       # cards in between do not count
+        far = [b for b in range(a - 2, -1, -1) if alone[b] <= 2 and t[min(a, len(t) - 1)] - t[b] <= PAGES and (lands(b) or names(b))]
         if not far:
             break
         a = far[0]
     sure = np.flatnonzero(likeness[a:until] * (kinds[a:until] == STORY) >= SAME)
     if not len(sure):
         return None
-    a += sure[0]
+    shared = np.flatnonzero((likeness[a:a + sure[0]] >= SAME) & (kinds[a:a + sure[0]] == CARD))
+    a += shared[0] if len(shared) > 1 else sure[0]             # names on black may come first, then a logo that fades in
     while a and kinds[a - 1] != STORY:
         a -= 1
     return a

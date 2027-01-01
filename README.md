@@ -60,8 +60,18 @@ That is 208 right out of 246 (85 %). The ends of intros were the weak point. The
 
 **Then a blind test.** The rules were frozen again, and the viewer marked the 5 episodes of *Chernobyl* before seeing anything from the engine. Only **5 of 20** end points were right: all five titles were missed, and a dedication was taken for the end credits. Both causes were found and corrected, and the same test now gives 16 of 20, which no longer counts as a test on a new series.
 
+**And a second one.** Six episodes of *Money Heist*, drawn at random before the run, were marked the same way: **22 of 30** end points were right.
+
+| *Money Heist*, 6 episodes, blind | Right |
+|---|---|
+| Intros | **12 / 12** |
+| End credits | 9 / 12, the others start 21 to 30 seconds late, never more than a second early |
+| Recaps | 1 / 6: one cut short, one missed (a voice sums up the story with new words), one invented (the last scene played again) |
+
+The late credits were then corrected, which gives 25 of 30. The recaps are still wrong.
+
 > [!NOTE]
-> The 97 % is not a promise for your library: these episodes helped to correct the engine. Over the three series met with frozen rules, 213 of 266 end points were right (80 %). Except for *Chernobyl*, the viewer saw the proposal of the engine before judging.
+> The 97 % is not a promise for your library: these episodes helped to correct the engine. Over the four series met with frozen rules, 235 of 296 end points were right (79 %). Except for *Chernobyl* and *Money Heist*, the viewer saw the proposal of the engine before judging.
 
 ### Compared with Intro Skipper
 
@@ -99,7 +109,7 @@ Four files at a time, nothing stored before, videos on hard disks.
 | Dark, season 1 (4K) | 10 | 8.3 | 16 min 08 s | **8 min 20 s** |
 | Andor, season 1 (4K) | 12 | 9.1 | 14 min 08 s | **6 min 00 s** |
 
-Mr. Robot takes longer because it has no opening: the title has to be searched in the picture. *Chernobyl* (5 episodes in 4K, 5.4 hours) takes 10 min 33 s with the chip, because its title needs a closer search.
+Mr. Robot takes longer because it has no opening: the title has to be searched in the picture. *Chernobyl* (5 episodes in 4K, 5.4 hours) takes 10 min 33 s with the chip, because its title needs a closer search. *Money Heist* (13 episodes in 1080p, 10.4 hours) takes 5 min 55 s.
 
 </details>
 
@@ -143,7 +153,8 @@ python engine.py <season folder> [files at a time] [hardware decoder]
 - [x] Page to review each cut by eye and ear
 - [x] Hardware decoding for the whole picture stage (VAAPI)
 - [x] Test on two unseen series, comparison with Intro Skipper
-- [x] Blind test on a third series
+- [x] Blind tests on two more series
+- [ ] Recaps told by a voice, and scenes played again at the start of an episode
 - [ ] Confirm the corrected rules on more unseen series
 - [ ] Jellyfin plugin, with skip buttons, which follows the hardware acceleration chosen in Jellyfin and runs when nobody is watching
 - [ ] Version 1.0
