@@ -203,8 +203,12 @@ def overlaid(files, out, workers):
     with ThreadPoolExecutor(workers) as pool:
         few = list(pool.map(lambda v: overlay.few(v[0], v[1], HEAD), zip(files, after)))
         found = overlay.common(few)
-        if not found:
-            return
+        if not found:                                        # the cheap pictures may all have missed it
+            some = sorted({round(k) for k in np.linspace(0, len(files) - 1, min(len(files), overlay.LEARN))})
+            found = overlay.common(list(pool.map(lambda k: overlay.regular(files[k], after[k], HEAD), some)))
+            if not found:
+                return
+            found = found[0], [dict(zip(some, found[1])).get(k) for k in range(len(files))]
         shape, at = found
 
         known = [k for k, t in enumerate(at) if t is not None]

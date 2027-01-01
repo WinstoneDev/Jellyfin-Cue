@@ -12,6 +12,7 @@ SEEN = .25                                                   # drawing common to
 PAIRS, OFTEN = 6, .02                                        # pairs kept for two episodes, share of pictures of a mere set
 THIN = .5                                                    # seconds between two pictures kept
 APART = 10                                                   # seconds between two different pictures
+EVEN, LEARN = 48, 4                                         # pictures skipped to see every title that stays, episodes read so
 STEP, AROUND = 6, 15                                         # pictures skipped, longest half title
 ROWS = (picture.H - 4) // 2                                  # rows of cells in a picture
 
@@ -123,6 +124,17 @@ def few(path, start, stop):
     """Times and outlines of the pictures that are cheap to decode: one every two or three seconds."""
     t, frames = picture.grab(path, start, stop - start, 'bidir')
     return t, outlines(frames)
+
+
+def regular(path, start, stop):
+    """Times and outlines of one picture every EVEN: a title that stays longer than that is always seen.
+
+    Most of the cost is the decoding. The cheap pictures depend on the coder, which may leave none on a still title."""
+    t, z = [], []
+    for at, frames in picture.follow(path, start, stop - start, ['gray'], EVEN):
+        t.append(at)
+        z.append(outlines(frames)[0])
+    return np.array(t), np.array(z) if z else outlines(np.zeros((0, picture.H, picture.W), 'u1'))
 
 
 def where(shape, t, z):
