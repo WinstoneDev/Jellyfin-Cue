@@ -626,7 +626,29 @@ def black_lead():
     assert cue is not None and cue[0] >= 31.5, cue
 
 
+def localized_title():
+    """A drawing that persists across the search window is rejected; a localized short title is kept."""
+    saved = picture.grab, overlay.outlines, overlay.likeness
+    t = np.linspace(100., 130., 301)
+    shape = np.ones(1, 'c8')
+    picture.grab = lambda path, a, s, plane='gray': (t, np.zeros((len(t), 1, 1), 'u1'))
+    overlay.outlines = lambda frames: np.zeros((len(frames), 1), 'c8')
+    try:
+        # 1. Persistent shape covering >50% of the window -> rejected
+        overlay.likeness = lambda sh, z: np.where((t >= 106) & (t <= 124), .6, .05)
+        assert overlay.edges(None, shape, 115.) is None
+        # 2. Shape hitting an inner edge of the window -> rejected
+        overlay.likeness = lambda sh, z: np.where(t <= 116, .6, .05)
+        assert overlay.edges(None, shape, 115.) is None
+        # 3. Localized 6 s title strictly inside the window -> kept
+        overlay.likeness = lambda sh, z: np.where((t >= 112) & (t <= 118), .6, .05)
+        cue = overlay.edges(None, shape, 115.)
+        assert cue is not None and 111.5 <= cue[0] <= 112.5 and 117.5 <= cue[1] <= 118.5, cue
+    finally:
+        picture.grab, overlay.outlines, overlay.likeness = saved
+
+
 for test in (segmentation, markov, storage, silence, cycles, alignment, roles, labelling, merging, decision, geometry, bounds, cards, scenes, whole, fusion, grounds, replayed, edges, overlaid, scene_again, rolling, dedication, still_title, season_dark, lone_cards, doubtful, proof_of_credits, one_scene, shared_end,
-             expected_dark, languages_and_cards, ground_shift, chapters_and_sync, black_lead):
+             expected_dark, languages_and_cards, ground_shift, chapters_and_sync, black_lead, localized_title):
     test()
     print('ok', test.__name__)

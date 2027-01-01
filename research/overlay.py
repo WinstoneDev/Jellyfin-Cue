@@ -212,8 +212,10 @@ def scan(path, shapes, start, stop):
 
 
 def edges(path, shape, at, plane='gray'):
-    """First picture with the drawing and first one without it, around an instant where it is seen."""
+    """First picture with the drawing and first one without it, or None if it is not localized inside the window."""
     t, frames = picture.grab(path, max(0, at - AROUND), at + AROUND - max(0, at - AROUND), plane=plane)
+    if not len(t):
+        return None
     s = likeness(shape, outlines(frames))
     k = np.argmax(np.where(np.abs(t - at) < 1, s, -1))
     on = s >= s[k] / 4                                       # it may roll in and out, or fade
@@ -224,4 +226,6 @@ def edges(path, shape, at, plane='gray'):
         b += 1
     while a < k and not on[a]:
         a += 1
+    if on.mean() > .5 or (a == 0 and t[0] > .5) or b >= len(t):
+        return None                                          # persistent frame element, not a short title
     return float(t[a]), float(t[min(b, len(t) - 1)])
