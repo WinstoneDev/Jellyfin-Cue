@@ -321,14 +321,37 @@ def ground_like(x, y, max_shift=12):
         return best
     a = x.reshape(len(x), rows, cols)
     b = y.reshape(len(y), rows, cols)
-    for dy in range(-max_shift, max_shift + 1, 2):
-        if dy == 0:
-            continue
-        pa = (a[:, dy:, :] if dy > 0 else a[:, :dy, :]).reshape(len(x), -1)
-        pb = (b[:, :-dy, :] if dy > 0 else b[:, -dy:, :]).reshape(len(y), -1)
-        na = np.maximum(np.linalg.norm(pa, axis=1, keepdims=True), 1e-6)
-        nb = np.maximum(np.linalg.norm(pb, axis=1, keepdims=True), 1e-6)
-        best = np.maximum(best, (pa / na) @ (pb / nb).T)
+    shifts = [dy for dy in range(-max_shift, max_shift + 1, 2) if dy != 0]
+    k = 8 if cols % 8 == 0 else 1
+    ca = np.ascontiguousarray(a.reshape(len(x), rows, cols // k, k).mean(axis=3) if k > 1 else a)
+    cb = np.ascontiguousarray(b.reshape(len(y), rows, cols // k, k).mean(axis=3) if k > 1 else b)
+    ra = (ca * ca).sum(axis=2)
+    rb = (cb * cb).sum(axis=2)
+    coarse = best.copy()
+    for dy in shifts:
+        pa = (ca[:, dy:, :] if dy > 0 else ca[:, :dy, :]).reshape(len(x), -1)
+        pb = (cb[:, :-dy, :] if dy > 0 else cb[:, -dy:, :]).reshape(len(y), -1)
+        na = np.sqrt(np.maximum((ra[:, dy:] if dy > 0 else ra[:, :dy]).sum(1, keepdims=True), 1e-12))
+        nb = np.sqrt(np.maximum((rb[:, :-dy] if dy > 0 else rb[:, -dy:]).sum(1, keepdims=True), 1e-12))
+        np.maximum(coarse, (pa @ pb.T) / (na @ nb.T), out=coarse)
+    if k == 1:
+        return coarse
+    # Verify only pairs that could improve over exact dy=0 and reach NEAR
+    ii, jj = np.nonzero((coarse >= NEAR * .5) & (coarse > best))
+    if not len(ii):
+        return best
+    ra_f = (a * a).sum(axis=2)
+    rb_f = (b * b).sum(axis=2)
+    for start in range(0, len(ii), 256):
+        ci, cj = ii[start:start + 256], jj[start:start + 256]
+        cand = best[ci, cj]
+        for dy in shifts:
+            pa = (a[ci, dy:, :] if dy > 0 else a[ci, :dy, :]).reshape(len(ci), -1)
+            pb = (b[cj, :-dy, :] if dy > 0 else b[cj, -dy:, :]).reshape(len(cj), -1)
+            na = np.sqrt(np.maximum((ra_f[ci, dy:] if dy > 0 else ra_f[ci, :dy]).sum(1), 1e-12))
+            nb = np.sqrt(np.maximum((rb_f[cj, :-dy] if dy > 0 else rb_f[cj, -dy:]).sum(1), 1e-12))
+            np.maximum(cand, (pa * pb).sum(1) / (na * nb), out=cand)
+        best[ci, cj] = cand
     return best
 
 
@@ -344,9 +367,23 @@ def repeated(files, spans, workers=4):
         kinds = kind(frames[keep])
         seen.append((t[keep], lit(ground(frames[keep]), kinds), kinds, length))
 
+    n = len(files)
+    pairs = [(i, j) for i in range(n) for j in range(i + 1, n) if len(seen[i][1]) and len(seen[j][1])]
+    pair_max = {}
+
+    def compare(pair):
+        i, j = pair
+        sim = ground_like(seen[i][1], seen[j][1])
+        return pair, sim.max(1), sim.max(0)
+
+    with ThreadPoolExecutor(workers) as pool:
+        for (i, j), mi, mj in pool.map(compare, pairs):
+            pair_max[(i, j)] = mi
+            pair_max[(j, i)] = mj
+
     def one(q):
         t, x, kinds, length = seen[q]
-        others = [np.sort(ground_like(x, y), 1)[:, -1] for k, (_, y, *_) in enumerate(seen) if k != q and len(y)]
+        others = [pair_max[(q, k)] for k in range(n) if k != q and (q, k) in pair_max]
         if not others or not len(t):
             return None
         likeness = np.sort(others, 0)[-min(2, len(others))]
