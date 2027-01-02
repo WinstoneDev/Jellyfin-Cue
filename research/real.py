@@ -162,7 +162,8 @@ def cues(roles, cards, length, again=None):
         cards = min(again[0], cards[0]), cards[1]
     early = [b for b in roles['block'] if 12 <= b[1] - b[0] <= 130 and b[0] < .35 * length]
     late = [b for b in roles['block'] if 20 <= b[1] - b[0] <= 180 and b[0] > .7 * length]
-    early = [b for b in early if b in roles.get('wide', ())] or early      # shared by most of the season
+    if 'wide' in roles:
+        early = [b for b in early if b in roles['wide']]
     opening = max(early, key=lambda b: b[1] - b[0], default=None)
     if cards is None:
         last = next((b for b in reversed(late) if b[1] > length - 180), None)
@@ -175,6 +176,21 @@ def cues(roles, cards, length, again=None):
     heard = [b for b in late if b[0] < cards[1] and b[1] > cards[0] - 5]
     earlier = min((b[0] for b in heard if b[0] < cards[0] - 10), default=None)
     return dict(opening=opening, credits=cards, source='both' if heard else 'picture', earlier=earlier)
+
+
+def keep_openings(openings):
+    """Drop audio openings whose length departs from the season's shared opening.
+
+    Isolated early blocks are already excluded by wide. Here a brief quote of the theme
+    inside a scene (much shorter than the season's median opening) is also rejected, and
+    seasons where fewer than half the episodes share an opening keep none.
+    """
+    durs = [b - a for o in openings if o is not None for a, b in [o]]
+    if len(durs) < max(2, len(openings) // 2):
+        return [None] * len(openings)
+    med = float(np.median(durs))
+    return [o if o is not None and .5 * med <= o[1] - o[0] <= 1.5 * med else None
+            for o in openings]
 
 
 if __name__ == '__main__':

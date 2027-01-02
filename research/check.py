@@ -648,7 +648,23 @@ def localized_title():
         picture.grab, overlay.outlines, overlay.likeness = saved
 
 
+def seasonal_openings():
+    """Isolated non-wide blocks and brief quotes of a shared theme are rejected as audio openings."""
+    # Non-wide early block is ignored when 'wide' is provided
+    isolated = dict(block=[(50., 75.)], wide=[])
+    assert real.cues(isolated, None, 2500)['opening'] is None
+    # A wide early block is kept
+    shared = dict(block=[(100., 190.)], wide=[(100., 190.)])
+    assert real.cues(shared, None, 2500)['opening'] == (100., 190.)
+    # Brief theme quote (18.7 s) inside a season whose opening is ~90 s is dropped
+    season_ops = [(100., 190.)] * 5 + [(288., 306.7)]
+    assert real.keep_openings(season_ops) == [(100., 190.)] * 5 + [None]
+    # Season where fewer than half the episodes share an opening keeps none
+    sparse = [(100., 130.), None, None, None, None]
+    assert real.keep_openings(sparse) == [None] * 5
+
+
 for test in (segmentation, markov, storage, silence, cycles, alignment, roles, labelling, merging, decision, geometry, bounds, cards, scenes, whole, fusion, grounds, replayed, edges, overlaid, scene_again, rolling, dedication, still_title, season_dark, lone_cards, doubtful, proof_of_credits, one_scene, shared_end,
-             expected_dark, languages_and_cards, ground_shift, chapters_and_sync, black_lead, localized_title):
+             expected_dark, languages_and_cards, ground_shift, chapters_and_sync, black_lead, localized_title, seasonal_openings):
     test()
     print('ok', test.__name__)

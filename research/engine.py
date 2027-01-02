@@ -268,12 +268,19 @@ def analyse(files, workers=4, clock=None, past=()):
     start = time.perf_counter()
     roles, _ = real.season([(m, half, []) for (m, half, *_), _, _, _ in episodes], ETA)
     rows = lines.said_before([said or [] for _, _, said, _ in episodes], old)
-    out, spoken, asked, played = [], [], [], []
-    for path, ((_, _, joint, shift, length, hush), cards, said, chaps), role, row, ground in zip(files, episodes, roles, rows, again):
+    shifted = []
+    raw_cues = []
+    for (_, _, joint, shift, length, _), cards, role, ground in zip(
+            [e[0] for e in episodes], [e[1] for e in episodes], roles, again):
         move = lambda t: t + shift * (t > joint / 10)
         role = {k: [(move(a), move(b)) for a, b in v] for k, v in role.items()}
-        cue = real.cues(role, cards, length, ground)
-        cue['opening'] = after_silence(cue['opening'], hush)
+        shifted.append(role)
+        raw_cues.append(real.cues(role, cards, length, ground))
+    kept_openings = real.keep_openings([c['opening'] for c in raw_cues])
+    out, spoken, asked, played = [], [], [], []
+    for path, ((_, _, joint, shift, length, hush), cards, said, chaps), role, cue, opening, row in zip(
+            files, episodes, shifted, raw_cues, kept_openings, rows):
+        cue['opening'] = after_silence(opening, hush)
         marks = [x.start for x in said or [] if x.marker]
         if 'recap' in chaps:
             marks.append(chaps['recap'][0])
